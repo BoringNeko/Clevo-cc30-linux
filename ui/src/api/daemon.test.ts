@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fanModeName, perfModeName } from "./daemon";
+import { fanModeName, perfModeLabel, perfModeName } from "./daemon";
 
 describe("mode name helpers", () => {
   it("maps known fan modes", () => {
@@ -23,13 +23,17 @@ describe("mode name helpers", () => {
     expect(perfModeName(1)).toBe("pwrsaving");
     expect(perfModeName(2)).toBe("performance");
     expect(perfModeName(3)).toBe("entertainment");
+    expect(perfModeName(66)).toBe("mode4");
+    expect(perfModeName(4)).toBe("unknown (4)");
     expect(perfModeName(255)).toBe("unknown (not set)");
+    expect(perfModeLabel(66)).toBe("Boost");
   });
 });
 
 describe("mode choices", () => {
   it("expose a wire name the daemon accepts for every choice", async () => {
-    const { FAN_MODE_CHOICES, PERF_MODE_CHOICES } = await import("./daemon");
+    const { FAN_MODE_CHOICES, MODE4_PERF_MODE, PERF_MODE_CHOICES } =
+      await import("./daemon");
     // The daemon accepts these names; the button may show a friendlier label.
     const fanWireNames = ["auto", "quiet", "maxq", "max", "custom"];
     expect(FAN_MODE_CHOICES.map((c) => c.mode).sort()).toEqual(
@@ -38,9 +42,16 @@ describe("mode choices", () => {
     for (const choice of FAN_MODE_CHOICES) {
       expect(fanModeName(choice.value)).toBe(choice.mode);
     }
+    const perfWireNames = ["quiet", "pwrsaving", "performance", "entertainment", "mode4"];
+    expect(PERF_MODE_CHOICES.map((c) => c.mode).sort()).toEqual(
+      [...perfWireNames].sort(),
+    );
     for (const choice of PERF_MODE_CHOICES) {
-      expect(perfModeName(choice.value)).toBe(choice.label);
+      expect(perfModeName(choice.value)).toBe(choice.mode);
     }
+    const mode4 = PERF_MODE_CHOICES.find((c) => c.value === MODE4_PERF_MODE);
+    expect(mode4?.label).toBe("Boost");
+    expect(mode4?.mode).toBe("mode4");
   });
 
   it("lists every fan mode the driver accepts, under its UI label", async () => {

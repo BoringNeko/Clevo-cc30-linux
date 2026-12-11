@@ -73,12 +73,16 @@ export function isCustomizeMode(value: number): boolean {
   return value === CUSTOMIZE_FAN_MODE;
 }
 
+/** Numeric `121/25` value for EC Mode 4 / Boost (`0x42`). */
+export const MODE4_PERF_MODE = 66;
+
 /** Canonical names for `121/25` values; `255` means "unset". */
 export const PERF_MODE_NAMES: Record<number, string> = {
   0: "quiet",
   1: "pwrsaving",
   2: "performance",
   3: "entertainment",
+  [MODE4_PERF_MODE]: "mode4",
 };
 
 /**
@@ -91,9 +95,15 @@ export function fanModeName(value: number): string {
   return FAN_MODE_NAMES[value] ?? (value === 255 ? "unknown (not set)" : `unknown (${value})`);
 }
 
-/** Human-readable performance mode (see {@link fanModeName} for the 255 case). */
+/** Human-readable performance mode wire name (see {@link fanModeName} for the 255 case). */
 export function perfModeName(value: number): string {
   return PERF_MODE_NAMES[value] ?? (value === 255 ? "unknown (not set)" : `unknown (${value})`);
+}
+
+/** UI display label for a performance mode (`66` renders as `Boost`). */
+export function perfModeLabel(value: number): string {
+  const choice = PERF_MODE_CHOICES.find((c) => c.value === value);
+  return choice ? choice.label : perfModeName(value);
 }
 
 /** Read the daemon's cached fan snapshot (does not poll). */
@@ -240,11 +250,16 @@ export const FAN_MODE_CHOICES: Array<{
 ];
 
 /** Performance modes the UI offers, in display order. */
-export const PERF_MODE_CHOICES: Array<{ value: number; label: string }> = [
-  { value: 0, label: "quiet" },
-  { value: 1, label: "pwrsaving" },
-  { value: 2, label: "performance" },
-  { value: 3, label: "entertainment" },
+export const PERF_MODE_CHOICES: Array<{
+  value: number;
+  label: string;
+  mode: string;
+}> = [
+  { value: 0, label: "quiet", mode: "quiet" },
+  { value: 1, label: "pwrsaving", mode: "pwrsaving" },
+  { value: 2, label: "performance", mode: "performance" },
+  { value: 3, label: "entertainment", mode: "entertainment" },
+  { value: MODE4_PERF_MODE, label: "Boost", mode: "mode4" },
 ];
 
 /**

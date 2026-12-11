@@ -1,12 +1,24 @@
 import { useState } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
+import Tooltip from "@mui/material/Tooltip";
 import SpeedIcon from "@mui/icons-material/Speed";
 import CheckIcon from "@mui/icons-material/Check";
 import { CardHeader, GlassCard } from "./GlassCard";
-import { PERF_MODE_CHOICES, setPerfMode, type FanSnapshot } from "../api/daemon";
+import {
+  MODE4_PERF_MODE,
+  PERF_MODE_CHOICES,
+  setPerfMode,
+  type FanSnapshot,
+} from "../api/daemon";
 import type { ExtractedPalette } from "../lib/color";
 import { modeButtonSx } from "./modeButtonSx";
+
+const BOOST_TOOLTIP = "需要 230 W 及以上电源，会绕过 180 W 降功保护";
+
+export function isFullWidthPerfMode(value: number): boolean {
+  return value === MODE4_PERF_MODE;
+}
 
 interface PerformanceCardProps {
   palette: ExtractedPalette;
@@ -38,10 +50,10 @@ export function PerformanceCard({ palette, snapshot, onRefresh, onError }: Perfo
       <Box sx={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 1 }}>
         {PERF_MODE_CHOICES.map((choice) => {
           const active = snapshot.perf_mode === choice.value;
-          return (
+          const fullWidth = isFullWidthPerfMode(choice.value);
+          const button = (
             <Button
-              key={choice.value}
-              onClick={() => void apply(choice.label)}
+              onClick={() => void apply(choice.mode)}
               disabled={disabled}
               variant="outlined"
               aria-pressed={active}
@@ -50,6 +62,22 @@ export function PerformanceCard({ palette, snapshot, onRefresh, onError }: Perfo
             >
               {choice.label}
             </Button>
+          );
+          return (
+            <Box
+              key={choice.value}
+              sx={fullWidth ? { gridColumn: "1 / -1" } : undefined}
+            >
+              {fullWidth ? (
+                <Tooltip title={BOOST_TOOLTIP} arrow>
+                  <Box component="span" sx={{ display: "block" }}>
+                    {button}
+                  </Box>
+                </Tooltip>
+              ) : (
+                button
+              )}
+            </Box>
           );
         })}
       </Box>

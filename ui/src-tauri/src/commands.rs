@@ -65,7 +65,7 @@ pub fn set_fan_mode(mode: String) -> Result<u8, String> {
     client()?.set_fan_mode(&mode).map_err(|e| e.message)
 }
 
-/// Set the performance mode (`quiet`/`pwrsaving`/`performance`/`entertainment`).
+/// Set the performance mode (`quiet`/`pwrsaving`/`performance`/`entertainment`/`mode4`).
 pub fn set_perf_mode(mode: String) -> Result<u8, String> {
     client()?.set_perf_mode(&mode).map_err(|e| e.message)
 }

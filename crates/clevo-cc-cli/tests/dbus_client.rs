@@ -132,6 +132,27 @@ fn cli_sets_modes_through_daemon() {
     );
     result.expect("set perf mode");
     assert!(out.contains("121/25 = 2"), "output: {out}");
+
+    let (result, out) = run(
+        &client,
+        &Commands::Profile(ProfileCommand::Set {
+            value: 66,
+            apply: true,
+        }),
+    );
+    result.expect("set mode4");
+    assert!(out.contains("\"mode4\""), "output: {out}");
+    assert!(out.contains("121/25 = 66"), "output: {out}");
+    assert_eq!(client.status().unwrap().perf_mode, 66);
+
+    let (bad_result, _) = run(
+        &client,
+        &Commands::Profile(ProfileCommand::Set {
+            value: 4,
+            apply: false,
+        }),
+    );
+    assert!(matches!(bad_result, Err(CliError::Invalid(_))));
 }
 
 #[test]

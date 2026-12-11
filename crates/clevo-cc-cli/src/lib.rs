@@ -175,7 +175,7 @@ pub enum ProfileCommand {
     List,
     /// Set the performance mode (`121/25`).
     Set {
-        /// Numeric mode value (`0..=3`), validated against capabilities.
+        /// Numeric mode value (`0..=3`, or `66` / `0x42` for EC Mode 4), validated against capabilities.
         value: u8,
         /// Actually perform the write (otherwise dry run).
         #[arg(long)]

@@ -34,11 +34,12 @@ use crate::dbus::DaemonClient;
 pub const MAIN_WINDOW: &str = "main";
 
 /// Performance modes, in display order: `(label, daemon name, value)`.
-const PERF_MODES: [(&str, &str, u8); 4] = [
+const PERF_MODES: [(&str, &str, u8); 5] = [
     ("静音", "quiet", 0),
     ("节能", "pwrsaving", 1),
     ("性能", "performance", 2),
     ("娱乐", "entertainment", 3),
+    ("增强", "mode4", 0x42),
 ];
 
 /// The menu item id for a performance mode value, e.g. `perf:2`.
@@ -100,10 +101,18 @@ pub fn hide_main_window(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Keep only values that appear in [`PERF_MODES`] (255 means "unset").
+fn normalize_perf_mode(value: u8) -> Option<u8> {
+    PERF_MODES
+        .iter()
+        .any(|(_, _, v)| *v == value)
+        .then_some(value)
+}
+
 /// Read the daemon's current performance mode (255 means "unset").
 fn current_perf_mode() -> Option<u8> {
     match DaemonClient::system().and_then(|c| c.snapshot()) {
-        Ok(s) if s.perf_mode < PERF_MODES.len() as u8 => Some(s.perf_mode),
+        Ok(s) => normalize_perf_mode(s.perf_mode),
         _ => None,
     }
 }
@@ -314,7 +323,7 @@ mod tests {
 
     
 
-    /// The menu must contain the four modes (exactly one marked), a separator,
+    /// The menu must contain the five modes (exactly one marked), a separator,
     /// and the two actions, in that order.
     #[test]
     fn marks_exactly_one_mode() {
@@ -325,16 +334,17 @@ mod tests {
             .iter()
             .map(|(l, _, v)| perf_item_label(l, *v, Some(*v)))
             .collect();
-        // Each call marks its own value, so all four are active in this probe;
+        // Each call marks its own value, so all five are active in this probe;
         // the point is that the marker is applied to a single known value.
-        assert_eq!(labels.iter().filter(|l| marked(l)).count(), 4);
+        assert_eq!(labels.iter().filter(|l| marked(l)).count(), PERF_MODES.len());
         assert!(labels[0].contains("静音"));
         assert!(labels[2].contains("性能"));
+        assert!(labels[4].contains("增强"));
     }
 
     #[test]
     fn marks_only_the_requested_mode_across_all_choices() {
-        for active in 0..4u8 {
+        for (_, _, active) in PERF_MODES {
             let marked: Vec<u8> = PERF_MODES
                 .iter()
                 .filter(|(l, _, v)| perf_item_label(l, *v, Some(active)).starts_with(ACTIVE_MARK))
@@ -342,5 +352,15 @@ mod tests {
                 .collect();
             assert_eq!(marked, vec![active], "active={active}");
         }
+    }
+
+    #[test]
+    fn normalize_perf_mode_accepts_mode4_and_rejects_bare_4() {
+        for (_, _, value) in PERF_MODES {
+            assert_eq!(normalize_perf_mode(value), Some(value));
+        }
+        assert_eq!(normalize_perf_mode(0x42), Some(0x42));
+        assert_eq!(normalize_perf_mode(4), None);
+        assert_eq!(normalize_perf_mode(255), None);
     }
 }

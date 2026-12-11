@@ -223,6 +223,7 @@ const PERF_MODES = [
   { label: "节能", name: "pwrsaving", value: 1 },
   { label: "性能", name: "performance", value: 2 },
   { label: "娱乐", name: "entertainment", value: 3 },
+  { label: "增强", name: "mode4", value: 0x42 },
 ];
 const ACTIVE_MARK = "▶ ";
 const INACTIVE_MARK = "・ ";
@@ -231,7 +232,7 @@ async function currentPerfMode() {
   try {
     const snap = await bridgeInvoke("get_fan_snapshot", {});
     const v = snap && snap.perf_mode;
-    return v < PERF_MODES.length ? v : null;
+    return PERF_MODES.some((m) => m.value === v) ? v : null;
   } catch {
     return null;
   }

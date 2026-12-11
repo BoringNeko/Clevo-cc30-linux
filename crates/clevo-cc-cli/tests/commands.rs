@@ -161,6 +161,7 @@ fn profile_list_shows_supported_modes() {
     result.unwrap();
     assert!(out.contains("v1 (0x0100)"));
     assert!(out.contains("2 performance    supported"));
+    assert!(out.contains("66 mode4 (0x42)   supported"));
 }
 
 #[test]
@@ -189,17 +190,37 @@ fn gcmd_profiles_have_data_and_reject_unsupported_dry_runs() {
 
 #[test]
 fn profile_set_out_of_range_is_invalid() {
-    let (result, _) = run(|t, out| {
+    for value in [4u8, 9u8] {
+        let (result, _) = run(|t, out| {
+            commands::run_profile(
+                t,
+                &ProfileCommand::Set {
+                    value,
+                    apply: false,
+                },
+                out,
+            )
+        });
+        assert!(matches!(result, Err(CliError::Invalid(_))), "value={value}");
+    }
+}
+
+#[test]
+fn profile_set_mode4_dry_run_is_accepted() {
+    let (result, out) = run(|t, out| {
         commands::run_profile(
             t,
             &ProfileCommand::Set {
-                value: 9,
+                value: 66,
                 apply: false,
             },
             out,
         )
     });
-    assert!(matches!(result, Err(CliError::Invalid(_))));
+    result.unwrap();
+    assert!(out.contains("dry run"));
+    assert!(out.contains("66"));
+    assert!(out.contains("sub 25"));
 }
 
 #[test]

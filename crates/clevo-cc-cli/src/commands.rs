@@ -5,7 +5,8 @@ use std::io::{self, Write};
 
 use clevo_proto::capability::Page7Version;
 use clevo_proto::command::{
-    CMD_FAN_CURVE_READ, CMD_FAN_CURVE_WRITE, CMD_FAN_STATUS, CMD_MAIN, SUB_FAN_MODE, SUB_POWER_MODE,
+    CMD_FAN_CURVE_READ, CMD_FAN_CURVE_WRITE, CMD_FAN_STATUS, CMD_MAIN, POWER_MODE_MODE4,
+    SUB_FAN_MODE, SUB_POWER_MODE,
 };
 use clevo_proto::fan_curve::{encode_curve, parse_curve, FanCurve, FanPoint};
 use clevo_proto::fan_status::parse_fan_status;
@@ -389,12 +390,18 @@ pub fn print_capabilities(caps: &clevo_proto::Capabilities, out: &mut dyn Write)
             raw.supported_apps & (1 << 1) != 0
         )?;
     }
-    let names = ["quiet", "pwrsaving", "performance", "entertainment"];
-    for (value, name) in names.iter().enumerate() {
+    let modes = [
+        (0u8, "quiet"),
+        (1u8, "pwrsaving"),
+        (2u8, "performance"),
+        (3u8, "entertainment"),
+        (POWER_MODE_MODE4, "mode4 (0x42)"),
+    ];
+    for (value, name) in modes {
         writeln!(
             out,
             "{value} {name:<14} {}",
-            if caps.power_modes.supports(value as u8) {
+            if caps.power_modes.supports(value) {
                 "supported"
             } else {
                 "unsupported"
@@ -417,9 +424,9 @@ pub fn run_profile(
             Ok(())
         }
         ProfileCommand::Set { value, apply } => {
-            if *value > 3 {
+            if !matches!(*value, 0..=3 | POWER_MODE_MODE4) {
                 return Err(CliError::Invalid(format!(
-                    "performance mode must be 0..=3, got {value}"
+                    "performance mode must be 0..=3 or 66 (0x42, mode4), got {value}"
                 )));
             }
             let caps = read_capabilities(transport)?;
@@ -755,9 +762,9 @@ fn run_profile_dbus(
             Ok(())
         }
         ProfileCommand::Set { value, apply } => {
-            if *value > 3 {
+            if !matches!(*value, 0..=3 | POWER_MODE_MODE4) {
                 return Err(CliError::Invalid(format!(
-                    "performance mode must be 0..=3, got {value}"
+                    "performance mode must be 0..=3 or 66 (0x42, mode4), got {value}"
                 )));
             }
             let name = perf_mode_name(*value)
@@ -788,6 +795,7 @@ fn perf_mode_name(value: u8) -> Option<&'static str> {
         1 => Some("pwrsaving"),
         2 => Some("performance"),
         3 => Some("entertainment"),
+        POWER_MODE_MODE4 => Some("mode4"),
         _ => None,
     }
 }

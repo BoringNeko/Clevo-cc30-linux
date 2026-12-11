@@ -2,10 +2,12 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { useState } from "react";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { FanModeCard, isFullWidthMode } from "./FanModeCard";
+import { PerformanceCard, isFullWidthPerfMode } from "./PerformanceCard";
 import { CurveCard } from "./CurveCard";
 import { CurveHintCard } from "./CurveHintCard";
 import {
   CUSTOMIZE_FAN_MODE,
+  MODE4_PERF_MODE,
   isCustomizeMode,
   type FanSnapshot,
   type FanCurve,
@@ -192,5 +194,48 @@ describe("curve editor gate", () => {
     await waitFor(() => expect(setFanMode).toHaveBeenCalledWith("custom"));
     // In the harness the snapshot follows the click, mirroring the poll.
     expect(await screen.findByRole("button", { name: "保存配置" })).toBeTruthy();
+  });
+});
+
+describe("PerformanceCard Boost (Mode 4)", () => {
+  beforeEach(() => {
+    setPerfMode.mockReset().mockResolvedValue(MODE4_PERF_MODE);
+  });
+
+  it("shows Boost on its own full-width row and sends mode4 to the daemon", async () => {
+    render(
+      <PerformanceCard
+        palette={palette}
+        snapshot={{ ...snapshot(0), perf_mode: 2 }}
+        onRefresh={() => {}}
+        onError={() => {}}
+      />,
+    );
+
+    const boost = screen.getByRole("button", { name: "Boost" });
+    expect(boost.getAttribute("aria-pressed")).toBe("false");
+    expect(isFullWidthPerfMode(MODE4_PERF_MODE)).toBe(true);
+    for (const preset of [0, 1, 2, 3]) {
+      expect(isFullWidthPerfMode(preset)).toBe(false);
+    }
+
+    fireEvent.click(boost);
+    await waitFor(() => expect(setPerfMode).toHaveBeenCalledWith("mode4"));
+  });
+
+  it("marks Boost active when the daemon reports perf_mode 66", () => {
+    render(
+      <PerformanceCard
+        palette={palette}
+        snapshot={{ ...snapshot(0), perf_mode: MODE4_PERF_MODE }}
+        onRefresh={() => {}}
+        onError={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Boost" }).getAttribute("aria-pressed")).toBe("true");
+    expect(
+      screen.getByRole("button", { name: "performance" }).getAttribute("aria-pressed"),
+    ).toBe("false");
   });
 });
