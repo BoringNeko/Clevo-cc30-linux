@@ -34,8 +34,10 @@ pub async fn schedule_perf_recheck(
     delay: Duration,
 ) -> Option<RecheckOutcome> {
     tokio::time::sleep(delay).await;
-    match tokio::task::spawn_blocking(move || service.recheck_perf_mode(expected_mode, expected_gen))
-        .await
+    match tokio::task::spawn_blocking(move || {
+        service.recheck_perf_mode(expected_mode, expected_gen)
+    })
+    .await
     {
         Ok(Ok(outcome)) => {
             match outcome {
@@ -59,7 +61,10 @@ pub async fn schedule_perf_recheck(
             None
         }
         Err(err) => {
-            warn!(expected_mode, "delayed perf_mode recheck task failed: {err}");
+            warn!(
+                expected_mode,
+                "delayed perf_mode recheck task failed: {err}"
+            );
             None
         }
     }
@@ -100,15 +105,14 @@ pub async fn drive_sleep_events<S>(
         let handle = tokio::spawn(async move {
             tokio::time::sleep(replay_delay).await;
             let replay_svc = Arc::clone(&svc);
-            let failures = match tokio::task::spawn_blocking(move || replay_svc.replay_current())
-                .await
-            {
-                Ok(failures) => failures,
-                Err(err) => {
-                    warn!("post-resume replay task failed: {err}");
-                    return;
-                }
-            };
+            let failures =
+                match tokio::task::spawn_blocking(move || replay_svc.replay_current()).await {
+                    Ok(failures) => failures,
+                    Err(err) => {
+                        warn!("post-resume replay task failed: {err}");
+                        return;
+                    }
+                };
             for failure in failures {
                 warn!("could not re-apply setting after resume: {failure}");
             }
@@ -168,9 +172,11 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
-    use clevo_proto::command::{CMD_MAIN, SUB_POWER_MODE};
+    use clevo_proto::command::{CMD_MAIN, POWER_MODE_MODE4, SUB_POWER_MODE};
     use clevo_proto::constants::PAYLOAD_LEN;
-    use clevo_transport::{MockTransport, Transport, TransportError, TransportKind};
+    use clevo_transport::{
+        decode_ec_perf_reg, EcPerfReg, MockTransport, Transport, TransportError, TransportKind,
+    };
     use tokio::sync::{mpsc, Notify};
 
     use crate::config::Config;
@@ -183,6 +189,7 @@ mod tests {
     struct TestTransport {
         calls: Arc<Mutex<Vec<RecordedCall>>>,
         live_perf: Arc<Mutex<Option<u8>>>,
+        ec_perf_raw: Arc<Mutex<Option<u8>>>,
         write_notify: Arc<Notify>,
         replay: MockTransport,
     }
@@ -192,6 +199,7 @@ mod tests {
             Self {
                 calls: Arc::new(Mutex::new(Vec::new())),
                 live_perf: Arc::new(Mutex::new(None)),
+                ec_perf_raw: Arc::new(Mutex::new(None)),
                 write_notify: Arc::new(Notify::new()),
                 replay: MockTransport::from_fixture_str(FIXTURE).expect("fixture"),
             }
@@ -227,7 +235,11 @@ mod tests {
             true
         }
 
-        fn execute(&self, command: u32, payload: &[u8; PAYLOAD_LEN]) -> Result<Vec<u8>, TransportError> {
+        fn execute(
+            &self,
+            command: u32,
+            payload: &[u8; PAYLOAD_LEN],
+        ) -> Result<Vec<u8>, TransportError> {
             self.calls.lock().unwrap().push((command, *payload));
             if command == CMD_MAIN.get() && payload[3] == SUB_POWER_MODE {
                 *self.live_perf.lock().unwrap() = Some(payload[0]);
@@ -239,6 +251,13 @@ mod tests {
 
         fn current_modes(&self) -> Result<(Option<u8>, Option<u8>), TransportError> {
             Ok((None, *self.live_perf.lock().unwrap()))
+        }
+
+        fn read_ec_perf_reg(&self) -> Result<Option<EcPerfReg>, TransportError> {
+            Ok(self.ec_perf_raw.lock().unwrap().map(|raw| EcPerfReg {
+                raw,
+                mode: decode_ec_perf_reg(raw),
+            }))
         }
 
         fn read_app_settings(
@@ -423,5 +442,72 @@ mod tests {
         tokio::time::advance(Duration::from_secs(20)).await;
         driver.await.expect("driver join");
         assert_eq!(transport.perf_writes(), vec![2]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn delayed_recheck_skips_write_when_ec_perf_reg_matches_mode4() {
+        let transport = TestTransport::new();
+        *transport.ec_perf_raw.lock().unwrap() = Some(0x81);
+        let service = Arc::new(Service::new(Box::new(transport.clone())));
+
+        let cfg = Config {
+            perf_mode: Some(POWER_MODE_MODE4),
+            apply_on_start: true,
+            ..Config::default()
+        };
+        assert!(service.apply_saved(&cfg).is_empty());
+        assert_eq!(transport.perf_writes(), vec![POWER_MODE_MODE4]);
+
+        let (mode, gen) = service.perf_mode_recheck_token().expect("token");
+        let task = tokio::spawn(schedule_perf_recheck(
+            Arc::clone(&service),
+            mode,
+            gen,
+            PERF_RECHECK_DELAY,
+        ));
+
+        tokio::time::advance(Duration::from_secs(15)).await;
+        assert_eq!(
+            task.await.expect("join"),
+            Some(RecheckOutcome::Matched(POWER_MODE_MODE4))
+        );
+        assert_eq!(transport.perf_writes(), vec![POWER_MODE_MODE4]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn delayed_recheck_reapplies_when_ec_perf_reg_drifts_from_mode4() {
+        let transport = TestTransport::new();
+        *transport.ec_perf_raw.lock().unwrap() = Some(0x81);
+        let service = Arc::new(Service::new(Box::new(transport.clone())));
+
+        let cfg = Config {
+            perf_mode: Some(POWER_MODE_MODE4),
+            apply_on_start: true,
+            ..Config::default()
+        };
+        assert!(service.apply_saved(&cfg).is_empty());
+        let (mode, gen) = service.perf_mode_recheck_token().expect("token");
+
+        let task = tokio::spawn(schedule_perf_recheck(
+            Arc::clone(&service),
+            mode,
+            gen,
+            PERF_RECHECK_DELAY,
+        ));
+
+        // Simulate EC resetting silently back to standard performance (0x84)
+        // while driver sysfs still caches mode4.
+        tokio::time::advance(Duration::from_secs(5)).await;
+        *transport.ec_perf_raw.lock().unwrap() = Some(0x84);
+
+        tokio::time::advance(Duration::from_secs(10)).await;
+        assert_eq!(
+            task.await.expect("join"),
+            Some(RecheckOutcome::Reapplied(POWER_MODE_MODE4))
+        );
+        assert_eq!(
+            transport.perf_writes(),
+            vec![POWER_MODE_MODE4, POWER_MODE_MODE4]
+        );
     }
 }

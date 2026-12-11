@@ -163,7 +163,13 @@ mod tests {
             let v = fan_mode_value(name).unwrap();
             assert_eq!(fan_mode_name(v), Some(name));
         }
-        for name in ["quiet", "pwrsaving", "performance", "entertainment", "mode4"] {
+        for name in [
+            "quiet",
+            "pwrsaving",
+            "performance",
+            "entertainment",
+            "mode4",
+        ] {
             let v = perf_mode_value(name).unwrap();
             assert_eq!(perf_mode_name(v), Some(name));
         }
@@ -943,9 +949,7 @@ mod tests {
                 command: u32,
                 payload: &[u8; PAYLOAD_LEN],
             ) -> Result<Vec<u8>, TransportError> {
-                if command == CMD_MAIN.get()
-                    && payload[3] == clevo_proto::command::SUB_POWER_MODE
-                {
+                if command == CMD_MAIN.get() && payload[3] == clevo_proto::command::SUB_POWER_MODE {
                     *self.live_perf.lock().unwrap() = Some(payload[0]);
                     return Ok(Vec::new());
                 }

@@ -26,7 +26,9 @@ use std::io::{ErrorKind, Write};
 use std::path::Path;
 
 use crate::error::{TransportError, TransportResult};
-use crate::{MuxMode, MuxStatus, Transport, TransportKind, PAYLOAD_BYTES};
+use crate::{
+    parse_ec_perf_reg_text, EcPerfReg, MuxMode, MuxStatus, Transport, TransportKind, PAYLOAD_BYTES,
+};
 use clevo_proto::fan_status::MIN_FAN_STATUS_LEN;
 
 /// Default platform device path for the `CLV0001` ACPI device.
@@ -486,6 +488,24 @@ impl Transport for DriverTransport {
             .and_then(|name| perf_mode_value(&name));
         Ok((fan, perf))
     }
+
+    fn read_ec_perf_reg(&self) -> TransportResult<Option<EcPerfReg>> {
+        let path = self.platform.join("ec_perf_reg");
+        match std::fs::read_to_string(&path) {
+            Ok(text) => parse_ec_perf_reg_text(&text).map(Some).ok_or_else(|| {
+                TransportError::Io(format!(
+                    "malformed ec_perf_reg value in {}: {:?}",
+                    path.display(),
+                    text.trim()
+                ))
+            }),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => {
+                Err(TransportError::PermissionDenied)
+            }
+            Err(err) => Err(TransportError::Io(format!("{}: {err}", path.display()))),
+        }
+    }
 }
 
 /// Map a driver `fan_mode` name to its `121/1` value.
@@ -855,6 +875,40 @@ mod tests {
         let bad = build_subcommand_payload(4, SUB_POWER_MODE);
         let err = t.execute(CMD_MAIN.get(), &bad).unwrap_err();
         assert!(matches!(err, TransportError::Unsupported(_)));
+    }
+
+    #[test]
+    fn reads_and_decodes_ec_perf_reg_when_present() {
+        let fake = FakeSysfs::new("ecperfreg");
+        let t = fake.transport();
+        assert_eq!(t.read_ec_perf_reg().unwrap(), None);
+
+        std::fs::write(fake.root.join("ec_perf_reg"), "0x81 mode4\n").unwrap();
+        assert_eq!(
+            t.read_ec_perf_reg().unwrap(),
+            Some(EcPerfReg {
+                raw: 0x81,
+                mode: Some(0x42),
+            })
+        );
+
+        std::fs::write(fake.root.join("ec_perf_reg"), "0x94 performance\n").unwrap();
+        assert_eq!(
+            t.read_ec_perf_reg().unwrap(),
+            Some(EcPerfReg {
+                raw: 0x94,
+                mode: Some(2),
+            })
+        );
+
+        std::fs::write(fake.root.join("ec_perf_reg"), "0x00 unknown\n").unwrap();
+        assert_eq!(
+            t.read_ec_perf_reg().unwrap(),
+            Some(EcPerfReg {
+                raw: 0x00,
+                mode: None,
+            })
+        );
     }
 
     #[test]

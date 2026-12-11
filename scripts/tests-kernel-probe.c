@@ -26,6 +26,10 @@ typedef uint32_t u32;
 #define CLEVO_MUX_INTEGRATED 1
 #define CLEVO_MUX_HYBRID 3
 #define CLEVO_MUX_SUPPORTED_BITS 0x07U
+#define CLEVO_PERF_BOOST_BIT BIT(6)
+#define CLEVO_EC_PERF_MODE_MASK 0x0D
+#include "enums.c"
+#include "ec_perf.c"
 
 static unsigned int hweight8(u8 value)
 {
@@ -238,11 +242,33 @@ static void test_mux_write_gate(void)
     assert(mux_write_calls == 1 && last_written_mode == 3 && cc.mux_requested == 3);
 }
 
+static void test_ec_perf_reg_decode(void)
+{
+    enum clevo_perf_mode mode = CLEVO_PERF_QUIET;
+
+    /* Linux (0x8x) and Windows (0x9x) high-bit variants both decode via & 0x0D. */
+    assert(clevo_cc_decode_ec_perf_reg(0x84, &mode) == 0 && mode == CLEVO_PERF_PERFORMANCE);
+    assert(clevo_cc_decode_ec_perf_reg(0x94, &mode) == 0 && mode == CLEVO_PERF_PERFORMANCE);
+    assert(clevo_cc_decode_ec_perf_reg(0x81, &mode) == 0 && mode == CLEVO_PERF_MODE4);
+    assert(clevo_cc_decode_ec_perf_reg(0x91, &mode) == 0 && mode == CLEVO_PERF_MODE4);
+    assert(clevo_cc_decode_ec_perf_reg(0x80, &mode) == 0 && mode == CLEVO_PERF_ENTERTAINMENT);
+    assert(clevo_cc_decode_ec_perf_reg(0x90, &mode) == 0 && mode == CLEVO_PERF_ENTERTAINMENT);
+    assert(clevo_cc_decode_ec_perf_reg(0x88, &mode) == 0 && mode == CLEVO_PERF_QUIET);
+    assert(clevo_cc_decode_ec_perf_reg(0x8C, &mode) == 0 && mode == CLEVO_PERF_PWRSAVING);
+
+    /* ECOK==0 fallback (0x00), unmapped bus (0xFF), and invalid masks are rejected. */
+    assert(clevo_cc_decode_ec_perf_reg(0x00, &mode) == -ENODATA);
+    assert(clevo_cc_decode_ec_perf_reg(0xFF, &mode) == -ENODATA);
+    assert(clevo_cc_decode_ec_perf_reg(0x85, &mode) == -ENODATA);
+    assert(clevo_cc_decode_ec_perf_reg(0x89, &mode) == -ENODATA);
+}
+
 int main(void)
 {
     test_fan_periods_match();
     test_mux_probe();
     test_mux_write_gate();
-    puts("kernel probe and MUX gating checks passed");
+    test_ec_perf_reg_decode();
+    puts("kernel probe, MUX gating and EC H2RAM decode checks passed");
     return 0;
 }

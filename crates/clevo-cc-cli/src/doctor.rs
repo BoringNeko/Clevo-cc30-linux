@@ -506,6 +506,7 @@ impl System {
                 );
             }
         }
+        self.ec_perf_reg(report);
         let hwmon = self.entries(
             report,
             "driver.hwmon",
@@ -557,6 +558,67 @@ impl System {
         self.keyboard(report);
         self.power(report);
         self.installation(config, report);
+    }
+
+    fn ec_perf_reg(&self, report: &mut Report) {
+        let path = self.path("/sys/devices/platform/CLV0001:00/ec_perf_reg");
+        match fs::read_to_string(&path) {
+            Ok(text) => match clevo_transport::parse_ec_perf_reg_text(&text) {
+                Some(ec) => {
+                    let mask = ec.raw & 0x0D;
+                    match ec.mode {
+                        Some(mode) if mode == clevo_proto::command::POWER_MODE_MODE4 => report.add(
+                            "driver.ec_perf_reg",
+                            Status::Pass,
+                            format!(
+                                "raw=0x{:02x} mask=0x{:02x} (mode4, EC Mode 4 active)",
+                                ec.raw, mask
+                            ),
+                            "",
+                        ),
+                        Some(mode) => {
+                            let name = clevod::perf_mode_name(mode).unwrap_or("unknown");
+                            report.add(
+                                "driver.ec_perf_reg",
+                                Status::Pass,
+                                format!(
+                                    "raw=0x{:02x} mask=0x{:02x} ({name}, EC Mode 4 inactive)",
+                                    ec.raw, mask
+                                ),
+                                "",
+                            );
+                        }
+                        None => report.add(
+                            "driver.ec_perf_reg",
+                            Status::Warn,
+                            format!(
+                                "raw=0x{:02x} mask=0x{:02x} (unrecognized EC performance mode)",
+                                ec.raw, mask
+                            ),
+                            "Check EC_RAM[0x01D9] encoding for this firmware before relying on H2RAM readback.",
+                        ),
+                    }
+                }
+                None => report.add(
+                    "driver.ec_perf_reg",
+                    Status::Warn,
+                    format!("malformed ec_perf_reg value: {:?}", text.trim()),
+                    "Inspect /sys/devices/platform/CLV0001:00/ec_perf_reg and journalctl -k -b.",
+                ),
+            },
+            Err(err) if err.kind() == io::ErrorKind::NotFound => report.add(
+                "driver.ec_perf_reg",
+                Status::Skip,
+                "optional EC H2RAM performance register is not exposed by this driver/firmware",
+                "",
+            ),
+            Err(err) => report.add(
+                "driver.ec_perf_reg",
+                Status::Warn,
+                format!("could not read {}: {err}", path.display()),
+                "Check read permissions on /sys/devices/platform/CLV0001:00/ec_perf_reg.",
+            ),
+        }
     }
 
     fn kernel(&self, report: &mut Report) {

@@ -733,6 +733,11 @@ impl Service {
                 return Ok(RecheckOutcome::Cancelled);
             }
         }
+        if let Ok(Some(ec)) = self.transport.read_ec_perf_reg() {
+            if ec.mode == Some(expected_mode) {
+                return Ok(RecheckOutcome::Matched(expected_mode));
+            }
+        }
         let caps = self.read_capabilities()?;
         if !caps.power_modes.supports(expected_mode) {
             return Err(ServiceError::Unsupported(format!(

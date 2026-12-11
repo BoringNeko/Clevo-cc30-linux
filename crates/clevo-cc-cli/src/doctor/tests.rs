@@ -65,7 +65,38 @@ fn optional_interfaces_are_skipped_and_rgb15_does_not_require_ite() {
         Status::Skip
     );
     assert_eq!(check(&report, "platform_profile").status, Status::Skip);
+    assert_eq!(check(&report, "driver.ec_perf_reg").status, Status::Skip);
     assert_eq!(check(&report, "config.schema").status, Status::Skip);
+}
+
+#[test]
+fn doctor_reports_ec_mode4_state_from_ec_perf_reg() {
+    let fixture = Fixture::new();
+    fixture.put(
+        "/sys/devices/platform/CLV0001:00/ec_perf_reg",
+        "0x81 mode4\n",
+    );
+    let mut report = Report::new("Dbus");
+    fixture
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let mode4 = check(&report, "driver.ec_perf_reg");
+    assert_eq!(mode4.status, Status::Pass);
+    assert!(mode4.detail.contains("raw=0x81"));
+    assert!(mode4.detail.contains("EC Mode 4 active"));
+
+    fixture.put(
+        "/sys/devices/platform/CLV0001:00/ec_perf_reg",
+        "0x84 performance\n",
+    );
+    let mut report = Report::new("Dbus");
+    fixture
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let perf = check(&report, "driver.ec_perf_reg");
+    assert_eq!(perf.status, Status::Pass);
+    assert!(perf.detail.contains("raw=0x84"));
+    assert!(perf.detail.contains("EC Mode 4 inactive"));
 }
 
 #[test]

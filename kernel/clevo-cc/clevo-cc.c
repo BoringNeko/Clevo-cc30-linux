@@ -67,6 +67,19 @@
 #define CLEVO_CMD_PLATFORM_FEATURES 82
 
 /*
+ * Two-step H2RAM readback of EC_RAM[0x01D9] (physical 0xFE0B0100 + 0xD9):
+ *   - 0x6B (107, SCMD): write offset (low 16 bits) and size shift (high 16 bits;
+ *     0 => 1 byte) into DCHU.INDX.
+ *   - 0x73 (115, GCMD): read RH2M SystemMemory region into a 4-byte buffer
+ *     without sending an EC 0xB1 command (no gpe6E burst).
+ * Both calls share DCHU.INDX and must run back-to-back under perf_lock.
+ */
+#define CLEVO_CMD_H2RAM_INDEX 0x6B
+#define CLEVO_CMD_H2RAM_READ 0x73
+#define CLEVO_EC_H2RAM_PERF_REG 0xD9
+#define CLEVO_EC_PERF_MODE_MASK 0x0D
+
+/*
  * RGB15 command-103 selector used by the COLORFUL P15 23.  The vendor
  * utility contains F0/F1/F2 paths for models with multiple zones, but this
  * machine's kb_type=6 firmware only has one physical RGB channel.  F1/F2 are
@@ -143,6 +156,7 @@ struct clevo_cc {
 	enum clevo_fan_mode fan_mode;
 	enum clevo_perf_mode perf_mode;
 	bool perf_mode_set;
+	bool ec_perf_reg_available;
 	struct mutex perf_lock;
 	struct mutex charge_lock;
 	struct mutex mux_lock;
@@ -392,6 +406,77 @@ static int clevo_cc_main_cmd(struct clevo_cc *cc, u32 sub, u32 value)
 }
 
 /*
+ * Decode the EC performance register byte at EC_RAM[0x01D9] into a logical
+ * 121/25 mode. High bits vary across OS/firmware (e.g. 0x84/0x81 on Linux vs
+ * 0x94/0x91 on Windows); only `raw & 0x0D` carries the EC mode. 0x00 (ECOK==0
+ * fallback) and 0xFF (unmapped bus read) are rejected as unknown.
+ */
+static int clevo_cc_decode_ec_perf_reg(u8 raw, enum clevo_perf_mode *mode)
+{
+	if (raw == 0x00 || raw == 0xFF)
+		return -ENODATA;
+	switch (raw & CLEVO_EC_PERF_MODE_MASK) {
+	case 0x00:
+		*mode = CLEVO_PERF_ENTERTAINMENT;
+		return 0;
+	case 0x01:
+		*mode = CLEVO_PERF_MODE4;
+		return 0;
+	case 0x04:
+		*mode = CLEVO_PERF_PERFORMANCE;
+		return 0;
+	case 0x08:
+		*mode = CLEVO_PERF_QUIET;
+		return 0;
+	case 0x0C:
+		*mode = CLEVO_PERF_PWRSAVING;
+		return 0;
+	default:
+		return -ENODATA;
+	}
+}
+
+/* Caller holds cc->perf_lock across 0x6B (INDX) and 0x73 (RH2M read). */
+static int clevo_cc_ec_perf_reg_read_locked(struct clevo_cc *cc, u8 *raw)
+{
+	u8 idx_out[8];
+	u8 out[8];
+	size_t len = 0;
+	int err;
+
+	err = clevo_cc_dsm_scalar(cc, CLEVO_CMD_H2RAM_INDEX,
+				  CLEVO_EC_H2RAM_PERF_REG, idx_out,
+				  sizeof(idx_out), &len);
+	if (err)
+		return err;
+
+	len = 0;
+	err = clevo_cc_dsm_buffer(cc, CLEVO_CMD_H2RAM_READ, out, sizeof(out),
+				  &len);
+	if (err)
+		return err;
+	if (len < 1)
+		return -EPROTO;
+
+	*raw = out[0];
+	return 0;
+}
+
+static int clevo_cc_ec_perf_mode_read_locked(struct clevo_cc *cc,
+					     enum clevo_perf_mode *mode)
+{
+	u8 raw;
+	int err;
+
+	if (!cc->ec_perf_reg_available)
+		return -ENODATA;
+	err = clevo_cc_ec_perf_reg_read_locked(cc, &raw);
+	if (err)
+		return err;
+	return clevo_cc_decode_ec_perf_reg(raw, mode);
+}
+
+/*
  * Set the fan mode via command 121 sub-command 1.
  */
 static int clevo_cc_set_fan_mode(struct clevo_cc *cc, u32 mode)
@@ -431,14 +516,18 @@ static int clevo_cc_set_perf_mode(struct clevo_cc *cc, u32 mode)
 static int clevo_cc_profile_get(struct clevo_cc *cc,
 			      enum platform_profile_option *profile)
 {
+	enum clevo_perf_mode mode;
 	int err = 0;
 
 	mutex_lock(&cc->perf_lock);
-	if (!cc->perf_mode_set) {
-		err = -ENODATA;
-		goto out;
+	if (cc->perf_mode_set) {
+		mode = cc->perf_mode;
+	} else {
+		err = clevo_cc_ec_perf_mode_read_locked(cc, &mode);
+		if (err)
+			goto out;
 	}
-	switch (cc->perf_mode) {
+	switch (mode) {
 	case CLEVO_PERF_QUIET:
 		*profile = PLATFORM_PROFILE_QUIET;
 		break;
@@ -1804,8 +1893,9 @@ static DEVICE_ATTR_RO(raw_curve);
 /*
  * sysfs: perf_mode
  *
- * Read reports the last value written this session (or "unknown" if nothing
- * has been set, since the firmware does not report the current mode reliably).
+ * Read reports the last value written this session; before the first write on
+ * cold boot it falls back to H2RAM readback of EC_RAM[0x01D9] when supported
+ * (otherwise "unknown").
  * Write accepts quiet / pwrsaving / performance / entertainment / mode4,
  * mapped to DCHU 121/25 values 0..3 and 0x42 (66, EC Mode 4 / Boost).
  */
@@ -1817,13 +1907,43 @@ static ssize_t perf_mode_show(struct device *dev, struct device_attribute *attr,
 	bool known;
 
 	mutex_lock(&cc->perf_lock);
-	known = cc->perf_mode_set;
-	mode = cc->perf_mode;
+	if (cc->perf_mode_set) {
+		known = true;
+		mode = cc->perf_mode;
+	} else {
+		known = clevo_cc_ec_perf_mode_read_locked(cc, &mode) == 0;
+	}
 	mutex_unlock(&cc->perf_lock);
 	if (!known)
 		return sysfs_emit(buf, "unknown\n");
 	return sysfs_emit(buf, "%s\n", clevo_cc_perf_name(mode));
 }
+
+/*
+ * sysfs: ec_perf_reg (read-only live EC H2RAM readback)
+ *
+ * Reads EC_RAM[0x01D9] directly via 0x6B + 0x73 under perf_lock and prints
+ * "<hex> <ec_mode>\n" (e.g. "0x81 mode4"). Reflects the EC-side mode bits
+ * (`& 0x0D`) only, not BIOS/SMM/NVPCF logical limits.
+ */
+static ssize_t ec_perf_reg_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	struct clevo_cc *cc = dev_get_drvdata(dev);
+	enum clevo_perf_mode mode;
+	u8 raw;
+	int err;
+
+	mutex_lock(&cc->perf_lock);
+	err = clevo_cc_ec_perf_reg_read_locked(cc, &raw);
+	mutex_unlock(&cc->perf_lock);
+	if (err)
+		return err;
+	if (clevo_cc_decode_ec_perf_reg(raw, &mode) == 0)
+		return sysfs_emit(buf, "0x%02x %s\n", raw, clevo_cc_perf_name(mode));
+	return sysfs_emit(buf, "0x%02x unknown\n", raw);
+}
+static DEVICE_ATTR_RO(ec_perf_reg);
 
 static ssize_t perf_mode_store(struct device *dev, struct device_attribute *attr,
 			       const char *buf, size_t count)
@@ -2240,6 +2360,7 @@ static struct attribute *clevo_cc_attrs[] = {
 	&dev_attr_fan_mode.attr,
 	&dev_attr_fan_curve.attr,
 	&dev_attr_perf_mode.attr,
+	&dev_attr_ec_perf_reg.attr,
 	&dev_attr_platform_profile_available.attr,
 	&dev_attr_fan_periods.attr,
 	&dev_attr_raw_status.attr,
@@ -2256,6 +2377,8 @@ static umode_t clevo_cc_attr_visible(struct kobject *kobj, struct attribute *att
 {
 	struct clevo_cc *cc = dev_get_drvdata(kobj_to_dev(kobj));
 
+	if (attr == &dev_attr_ec_perf_reg.attr && (!cc || !cc->ec_perf_reg_available))
+		return 0;
 	if (attr == &dev_attr_fan_periods.attr && (!cc || !cc->fan_period_ec))
 		return 0;
 	if (attr == &dev_attr_mux_status.attr && (!cc || !cc->mux_status_available))
@@ -2270,6 +2393,26 @@ static const struct attribute_group clevo_cc_group = {
 	.is_visible = clevo_cc_attr_visible,
 };
 __ATTRIBUTE_GROUPS(clevo_cc);
+
+static bool clevo_cc_probe_ec_perf_reg(struct clevo_cc *cc, struct device *dev)
+{
+	enum clevo_perf_mode mode;
+	u8 raw;
+	int err;
+
+	if (clevo_cc_perf_supported(cc))
+		return false;
+
+	mutex_lock(&cc->perf_lock);
+	err = clevo_cc_ec_perf_reg_read_locked(cc, &raw);
+	mutex_unlock(&cc->perf_lock);
+	if (err || clevo_cc_decode_ec_perf_reg(raw, &mode))
+		return false;
+
+	dev_info(dev, "EC H2RAM perf register available (0x%02x -> %s)\n",
+		 raw, clevo_cc_perf_name(mode));
+	return true;
+}
 
 static int clevo_cc_probe(struct platform_device *pdev)
 {
@@ -2319,6 +2462,7 @@ static int clevo_cc_probe(struct platform_device *pdev)
 	       16);
 
 	cc->fan_period_ec = clevo_cc_find_fan_periods(cc, &pdev->dev);
+	cc->ec_perf_reg_available = clevo_cc_probe_ec_perf_reg(cc, &pdev->dev);
 	cc->mux_status_available = clevo_cc_mux_probe(cc);
 	if (cc->mux_status_available) {
 		cc->mux_write_available = dmi_check_system(clevo_cc_mux_write_dmi) || force_mux;

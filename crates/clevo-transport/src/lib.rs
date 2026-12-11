@@ -66,6 +66,47 @@ pub struct MuxStatus {
     pub requested_mode: u8,
 }
 
+/// Snapshot of the EC performance register (`EC_RAM[0x01D9]`) read via H2RAM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EcPerfReg {
+    /// Raw register byte at `EC_RAM[0x01D9]` (e.g. `0x84` performance, `0x81` mode4).
+    pub raw: u8,
+    /// Decoded `121/25` mode value from `raw & 0x0D`, when recognized.
+    pub mode: Option<u8>,
+}
+
+/// Decode the EC performance register (`EC_RAM[0x01D9]`) into a logical `121/25` value.
+///
+/// High bits vary by OS/firmware (`0x8x` on Linux, `0x9x` on Windows); only
+/// `raw & 0x0D` encodes the EC mode. `0x00` (`ECOK == 0` fallback) and `0xFF`
+/// (unmapped bus read) are treated as unknown.
+pub fn decode_ec_perf_reg(raw: u8) -> Option<u8> {
+    if raw == 0x00 || raw == 0xFF {
+        return None;
+    }
+    match raw & 0x0D {
+        0x00 => Some(3),
+        0x01 => Some(clevo_proto::command::POWER_MODE_MODE4),
+        0x04 => Some(2),
+        0x08 => Some(0),
+        0x0C => Some(1),
+        _ => None,
+    }
+}
+
+/// Parse the kernel driver's `ec_perf_reg` sysfs output (e.g. `"0x81 mode4\n"`).
+pub fn parse_ec_perf_reg_text(text: &str) -> Option<EcPerfReg> {
+    let token = text.split_whitespace().next()?;
+    let hex = token
+        .strip_prefix("0x")
+        .or_else(|| token.strip_prefix("0X"))?;
+    let raw = u8::from_str_radix(hex, 16).ok()?;
+    Some(EcPerfReg {
+        raw,
+        mode: decode_ec_perf_reg(raw),
+    })
+}
+
 /// A channel that can execute DCHU commands and read/write app settings.
 ///
 /// Implementations must be `Send + Sync` so a single transport can be shared by
@@ -106,6 +147,14 @@ pub trait Transport: Send + Sync {
         Err(TransportError::Unsupported(
             "graphics MUX unavailable".into(),
         ))
+    }
+
+    /// Read the live EC performance register (`EC_RAM[0x01D9]`) if exposed.
+    ///
+    /// Returns `Ok(None)` when the backend or firmware does not expose H2RAM
+    /// readback.
+    fn read_ec_perf_reg(&self) -> TransportResult<Option<EcPerfReg>> {
+        Ok(None)
     }
 
     /// Read `len` bytes from AppSettings `page` at `offset`.

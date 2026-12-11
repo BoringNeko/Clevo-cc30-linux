@@ -20,10 +20,14 @@ enum platform_profile_option {
 struct clevo_cc {
     enum clevo_perf_mode perf_mode;
     bool perf_mode_set;
+    bool ec_perf_reg_available;
     int perf_lock;
 };
 static u32 features = BIT(2), apps = BIT(0), last_mode;
 static int query_error, write_error, writes;
+static enum clevo_perf_mode ec_readback_mode = CLEVO_PERF_PERFORMANCE;
+static int ec_readback_err = 0;
+static int ec_readback_calls = 0;
 static void mutex_lock(int *lock) { assert(!*lock); *lock = 1; }
 static void mutex_unlock(int *lock) { assert(*lock); *lock = 0; }
 static void set_bit(int bit, unsigned long *choices) { *choices |= BIT(bit); }
@@ -42,6 +46,18 @@ static int clevo_cc_main_cmd(struct clevo_cc *cc, u32 sub, u32 mode)
     last_mode = mode;
     return write_error;
 }
+static int clevo_cc_ec_perf_mode_read_locked(struct clevo_cc *cc,
+                                             enum clevo_perf_mode *mode)
+{
+    assert(cc->perf_lock);
+    if (!cc->ec_perf_reg_available)
+        return -ENODATA;
+    ec_readback_calls++;
+    if (ec_readback_err)
+        return ec_readback_err;
+    *mode = ec_readback_mode;
+    return 0;
+}
 #include "perf.c"
 int main(void)
 {
@@ -55,7 +71,20 @@ int main(void)
     int i, before;
 
     assert(clevo_cc_profile_get(&cc, &current) == -ENODATA);
-    assert(writes == 0 && !cc.perf_mode_set);
+    assert(writes == 0 && !cc.perf_mode_set && ec_readback_calls == 0);
+    /* Cold-boot H2RAM readback resolves profile without marking a write. */
+    cc.ec_perf_reg_available = true;
+    ec_readback_mode = CLEVO_PERF_MODE4;
+    assert(!clevo_cc_profile_get(&cc, &current) &&
+           current == PLATFORM_PROFILE_PERFORMANCE);
+    assert(ec_readback_calls == 1 && !cc.perf_mode_set);
+    ec_readback_mode = CLEVO_PERF_QUIET;
+    assert(!clevo_cc_profile_get(&cc, &current) &&
+           current == PLATFORM_PROFILE_QUIET);
+    ec_readback_err = -EIO;
+    assert(clevo_cc_profile_get(&cc, &current) == -EIO);
+    ec_readback_err = 0;
+    cc.ec_perf_reg_available = false;
     clevo_cc_profile_choices(&choices);
     for (i = 0; i < 4; i++) {
         assert(choices & BIT(profiles[i]));
