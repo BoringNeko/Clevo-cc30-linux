@@ -23,7 +23,8 @@ exposes fan monitoring and fan-mode control through `hwmon` and sysfs.
 | `sysfs fan_mode` | rw | `auto` / `quiet` / `max` / `maxq` / `custom` |
 | `sysfs fan_curve` | rw | read (command 13) and write (command 14) |
 | `sysfs raw_status` / `raw_curve` | read | diagnostic hex dumps (for re-verifying offsets) |
-| `sysfs perf_mode` | rw | `quiet` / `pwrsaving` / `performance` / `entertainment` |
+| `sysfs perf_mode` | rw | `quiet` / `pwrsaving` / `performance` / `entertainment` / `mode4` |
+| `sysfs ec_perf_reg` | read | Live EC H2RAM `EC_RAM[0x01D9]` readback (`0x6B`+`0x73`, e.g. `0x81 mode4`), auto-hidden if unsupported |
 | `sysfs mux_status` | read | Boot mode, supported mask and last submitted target as decimal bytes |
 | `sysfs mux_mode` | root write | Submit a supported numeric mode for the next boot |
 | `sysfs capabilities` | read | GCMD 122/96/16/60/82 integer data; no EC AppSettings page access |
@@ -31,8 +32,10 @@ exposes fan monitoring and fan-mode control through `hwmon` and sysfs.
 | LED class `clevo::kbd_backlight` | rw | standard raw keyboard brightness (`0..191`) |
 
 `fan_mode` values map to `121/1`: `auto`=0, `max`=1, `maxq`=5, `custom`=6,
-`quiet`=8. `perf_mode` values map to `121/25`: quiet=0, pwrsaving=1,
-performance=2, entertainment=3.
+`quiet`=8. `perf_mode` values map to `121/25`: `quiet`=0, `pwrsaving`=1,
+`performance`=2, `entertainment`=3, `mode4`=0x42 (66, EC Mode 4 / Boost;
+requires a 230 W+ power adapter; `platform_profile` reads it as `performance`,
+while writing `performance` always selects standard `2`).
 
 At probe time, the driver locates an ACPI EC (`PNP0C09`) exposing `RPM1`/`RPM2`
 (and optional `RPM3`) region fields and cross-checks them once against command
@@ -51,9 +54,13 @@ and can be unlocked on other probing-capable models with the module parameter
 `force_mux=1`. For desktop use, submit the target through `clevod` with
 PolicyKit and check the boot mode after reboot. [MUX protocol and hardware verification](../../docs/hardware-notes.md#18-graphics-mux)
 
-`fan_mode`/`perf_mode` report the last value written this session (fan_mode
-defaults to `auto`, perf_mode to `unknown`); the firmware does not report the
-current mode reliably.
+`fan_mode`/`perf_mode` report the last value written this session (`fan_mode`
+defaults to `auto`). Before the first write on cold boot, `perf_mode` and
+`platform_profile` fall back to H2RAM readback (`0x6B` + `0x73` reading
+`EC_RAM[0x01D9]`, decoded via `raw & 0x0D`) when probe-time verification
+succeeds, exposing `ec_perf_reg` for live EC inspection without `gpe6E` bursts
+(otherwise `perf_mode` reports `unknown` and `platform_profile` returns
+`-ENODATA`).
 
 `capabilities` reads the five verified GCMD queries once and emits lines such
 as `96=0x00000004`. Firmware errors and non-integer responses fail the read.

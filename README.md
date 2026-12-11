@@ -30,15 +30,17 @@
   **自定义四段风扇曲线**（命令 14，写入后自动切到该模式；曲线卡片只在
   `customize` 模式下显示，两条折线都可拖，带「保存 / 还原配置 / 还原默认」
   三个按钮）与性能模式
-  （`quiet` / `pwrsaving` / `performance` / `entertainment`），
+  （`quiet` / `pwrsaving` / `performance` / `entertainment` / 可选 `mode4`，
+  UI 显示为 `Boost`、托盘显示为 `增强`，需 230 W+ 电源，见 [`docs/mode4.md`](docs/mode4.md)），
   经内核驱动 + PolicyKit 授权，可逆。
 - **能力发现**：绕过不可用的 AppSettings EC page 0..7，通过 GCMD
   `122/96/16/60/82` 提供 `capabilities` 和 `profile list` 数据；性能模式写入前
   校验支持位，无法恢复的字段保持未知。
-- **跨重启保留**：`clevod` 在每次成功写入后把风扇模式、性能模式、自定义曲线、
+- **跨重启与休眠唤醒保留**：`clevod` 在每次成功写入后把风扇模式、性能模式、自定义曲线、
   键盘配置和充电阈值
-  存进 `/etc/clevo-cc/clevod.toml`，启动时重放（EC 断电即忘，重放先下发曲线再
-  切 `custom`）。「还原默认」用的是守护进程在**冷启动、写入之前**从 EC 快照到
+  存进 `/etc/clevo-cc/clevod.toml`，启动及系统休眠唤醒（`PrepareForSleep`）时重放，
+  并在重放后延迟 15 秒通过内核 H2RAM `ec_perf_reg` 复查 EC 状态（EC 断电即忘，重放先
+  下发曲线再切 `custom`）。「还原默认」用的是守护进程在**冷启动、写入之前**从 EC 快照到
   的**本机真实出厂曲线**，不是硬编码表；热重启时不会把用户曲线误当成出厂值。
 - **键盘 RGB**：根据硬件启用 ITE `048d:8910` USB HID 逐键控制，或本机
   RGB15 ACPI-DCHU 单区控制；本机同时提供 KDE/PowerDevil 可识别的

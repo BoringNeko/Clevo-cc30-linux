@@ -279,7 +279,7 @@ protocol's `payload[3] = sub` little-endian encoding.
 | `0x01` | `ECMD 0x02 0x00 0xD7 <mask>` | fan mode: value 0→`0x02`, 1→`0x10`, 2→`0x08`, 5→`0x01`, 6→`0x04`, 7→`0x20`, 8→`0x40` (bitmask on EC) |
 | `0x05` | `ECKS` bit4 | |
 | `0x07` | | |
-| `0x19` (25) | `CPCM`, `APPM[value]`, EC `0x03 0x00 0xD8 0x01` | **performance mode**, value must be `< 0x04` and `PSF4 & 0x04` supported |
+| `0x19` (25) | `CPCM`, `APPM[value]`, EC `0x03 0x00 0xD8 0x01` | **performance mode**: low 6 bits `Local2 = value & 0x3F` must be `< 0x04` and `PSF4 & 0x04` set (`APPM = {2,3,1,0}`, `ECPM = {3,2,0,1,2}`); **bit 6 (`0x40`)** bypasses `APPM` and sends `0x04` (EC Mode 4 / Boost, e.g. `0x42` = 66); **bit 7 (`0x80`)** sets DTT manual flag `DTTF` (keep `0` on Linux) |
 | `0x1A` (26) | | |
 
 The reference says fan mode `0`=auto, `8`=quiet; the DSDT shows the mapping is a
@@ -461,12 +461,14 @@ Resolved since the original list:
 
 Still open:
 
-- [ ] `121/25` value semantics beyond `< 4` (the internal `APPM = {2,3,1,0}`
-      mapping) — the logical values work; only the EC-side mapping is unmapped.
+- [x] `121/25` value semantics beyond `< 4` (`APPM = {2,3,1,0}`, `ECPM = {3,2,0,1,2}`) —
+      resolved against DSDT and verified on live hardware (§8, §19).
 - [ ] The AppSettings channel (`0x32240C`) — no equivalent `_DSM` accessor
       found in the DSDT yet; needed for `page 0..7` persistence and capability
       probing.
-- [ ] TurboFan (`121/25` bit 6) / DTT (bit 7) — reserved, not exposed.
+- [x] TurboFan / EC Mode 4 (`121/25` bit 6 = `0x40`, value `0x42` = 66) and DTT
+      (bit 7 = `0x80`, kept `0` on Linux) — verified on `1.07.09COLO1` and
+      exposed as explicit opt-in `mode4` (§19, `docs/mode4.md`).
 - [x] **Custom curve write (command 14) — verified on hardware.** 10 rounds of
       write/read-back via `scripts/curve-test.sh`, 40 checks, all passing; no
       kernel BUG/Oops/usercopy. See §7.2 for the three behaviours that only
@@ -1323,3 +1325,65 @@ done
 ```
 
 [Desktop controls](desktop-ui.md#显卡模式mux) · [Installation and status checks](install.md#显卡模式mux)
+
+## 19. EC Mode 4 (`121/25 = 0x42`) and H2RAM (`0x6B`/`0x73`) readback
+
+### 19.1 `121/25` bit 6 and EC Mode 4
+
+In `DCHU._DSM` / `SCMD`, `121/25` splits `value` into `Local2 = value & 0x3F`
+(validated `< 4` under the existing `PSF4 bit 2` + `cmd 16 bit 0` gates),
+bit 6 (`0x40`, EC Mode 4 / Boost), and bit 7 (`0x80`, Intel DTT manual flag,
+left `0` on Linux). Sending `0x42` (`66`, `performance | BIT(6)`) keeps the
+Performance BIOS/SMM/NVPCF power tables (`Local2 = 2`) while sending `0xD8 0x01
+0x04` to the EC:
+
+- Bypasses the EC's hardcoded 180 W `_Q6C` throttle event (which otherwise clears
+  `ACBT` and drops GPU `enforced.power.limit` from 140 W back to 85 W after ~6 s
+  above 180 W `Psys`). **Requires a 230 W+ power adapter.**
+- Enables the EC's stronger Boost fan curve when `fan_mode = auto`.
+- Never send bare `4` (`0x19000004`); firmware rejects `(4 & 0x3F) < 4` with
+  `0x80000002`.
+- `ECPM = { 0x03, 0x02, 0x00, 0x01, 0x02 }` maps EC Mode 4 back to logical
+  Performance (`2`) across AC events.
+
+### 19.2 Two-step H2RAM readback (`0x6B` + `0x73`)
+
+Both `Device (DCHU)` and `Device (WMI_)` implement a two-step H2RAM read of
+`EC_RAM[0x0100..0x01FF]` (physical `0xFE0B0100 + offset`):
+
+1. `_DSM` function `0x6B` (107, `SCMD`): `Package { Integer(0x000000D9) }` stores
+   offset `0xD9` and size shift `0` (1 byte) into `DCHU.INDX`, returning `0x6B`.
+2. `_DSM` function `0x73` (115, `GCMD`): `Package { Buffer(256) }` maps
+   `OperationRegion(RH2M, SystemMemory, 0xFE0B01D9, 1)` and returns `Buffer(4)`
+   with `EC_RAM[0x01D9]` in byte 0 (no EC `0xB1` command, no `gpe6E` bursts).
+
+Both calls share `DCHU.INDX` and are serialized under `cc->perf_lock` in
+`clevo-cc`. Upper bits differ between OSes (`0x84`/`0x81` on Linux vs
+`0x94`/`0x91` on Windows), so decoding uses `raw & 0x0D` while rejecting `0x00`
+(`ECOK == 0` fallback) and `0xFF`: `0x00` → `entertainment`, `0x01` → `mode4`,
+`0x04` → `performance`, `0x08` → `quiet`, `0x0C` → `pwrsaving`. When probe-time
+verification succeeds, `clevo-cc` exposes read-only `ec_perf_reg` (`0x81 mode4`)
+and uses it as a cold-boot fallback for `perf_mode` and `platform_profile`
+before the first write.
+
+### 19.3 Live verification (2026-12-12, `1.07.09COLO1` / `7.3.8-arch1-1`)
+
+- **H2RAM readback & toggle (`acpi_call`)**: `0x84` (`& 0x0D == 0x04`) →
+  `0x19000042` (`0x79`) → `0x81` (`& 0x0D == 0x01`) → restore `2` → `0x84`.
+- **230 W stress comparison (`nvidia-smi` + RAPL `psys`)**: under `0x84`,
+  crossing 180 W `Psys` triggered `_Q6C` and pinned GPU `enforced.power.limit`
+  at `85.0 W` (`GPU 85.1 W`, `CPU 36.4 W`, `PSYS 162.1 W`, `GPU 62.2 °C`, no
+  thermal throttling). Under `0x81`, sustained `250 W` `Psys` (`~73 W` CPU +
+  `~140 W` GPU) held `enforced.power.limit = 140.0 W` continuously (>9 s) with
+  GPU at `80.3–81.0 °C` and Boost fans at ~5950 RPM.
+- **Custom fan curve independence (S3 → Option A)**: switching `custom` → `0x42`
+  left command-13 curve points unchanged and kept fans on the custom curve
+  (`GPU1 4295 @ 42 °C → 4038 @ 41 °C`); switching `fan_mode = auto` in Mode 4
+  kept `EC[0x01D9] = 0x81` and engaged the EC Boost curve (`GPU1 4889 @ 40 °C`);
+  re-applying `custom` in Mode 4 kept `0x81` and returned `GPU1` to the custom
+  curve (`3823 @ 39 °C`).
+- **AC unplug/replug**: unplugging and reconnecting the 230 W adapter kept
+  `EC[0x01D9] = 0x81`, `platform_profile = performance`, with no spurious
+  `clevod` writes.
+
+See [docs/mode4.md](mode4.md) for usage and acceptance checks.

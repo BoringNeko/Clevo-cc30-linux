@@ -35,22 +35,24 @@ UI added.
   (command 14, which selects that mode when written; the curve card is only
   shown while it is active, with both lines draggable and save / restore /
   factory-default buttons) and performance mode (`quiet` / `pwrsaving` /
-  `performance` / `entertainment`), through the kernel driver and PolicyKit,
-  fully reversible.
+  `performance` / `entertainment` / opt-in `mode4`, labelled `Boost` in the UI
+  and `增强` in the tray, requiring a 230 W+ adapter — see [`docs/mode4.md`](docs/mode4.md)),
+  through the kernel driver and PolicyKit, fully reversible.
 - **Capability discovery**: bypasses unavailable AppSettings EC pages 0..7 using
   GCMD `122/96/16/60/82` for `capabilities` and `profile list`. Performance-mode
   writes validate support first; unrecoverable fields remain unknown.
 - **Daemon**: `clevod` is the only long-lived process that touches the hardware.
   It serves `org.clevo.CC` on the system D-Bus, caches readings and persists
   choices.
-- **Survives a reboot**: after every successful write, `clevod` stores the fan
-  mode, performance mode, custom curve, keyboard settings and charge thresholds
-  in `/etc/clevo-cc/clevod.toml` and
-  replays them on startup (the EC forgets on power loss; the curve is written
-  before `custom` is selected). "Restore default" uses the machine's **real
-  factory curve**, snapshotted from the EC on a cold boot before anything was
-  written — not a hardcoded table — and a warm restart is never mistaken for a
-  cold one.
+- **Survives reboots and suspend/resume**: after every successful write,
+  `clevod` stores the fan mode, performance mode, custom curve, keyboard
+  settings and charge thresholds in `/etc/clevo-cc/clevod.toml`, replays them on
+  startup and after resume (`org.freedesktop.login1` `PrepareForSleep`), and
+  verifies the EC register via H2RAM (`ec_perf_reg`) 15 seconds later (the EC
+  forgets on power loss; the curve is written before `custom` is selected).
+  "Restore default" uses the machine's **real factory curve**, snapshotted from
+  the EC on a cold boot before anything was written — not a hardcoded table —
+  and a warm restart is never mistaken for a cold one.
 - **Keyboard RGB**: hardware-selects either per-key ITE `048d:8910` USB HID
   control or the verified single-zone RGB15 ACPI-DCHU path. The local path also
   exposes the standard `clevo::kbd_backlight` LED class device for KDE and

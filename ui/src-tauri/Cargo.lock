@@ -497,6 +497,7 @@ dependencies = [
  "clap",
  "clevo-proto",
  "clevo-transport",
+ "futures-util",
  "serde",
  "serde_json",
  "tokio",

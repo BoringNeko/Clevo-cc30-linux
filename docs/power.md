@@ -125,7 +125,14 @@ upower --dump
 | quiet | quiet | 0 |
 | low-power | pwrsaving | 1 |
 | balanced | entertainment | 3 |
-| performance | performance | 2 |
+| performance | performance（读回时 `mode4` 也映射为此项） | 2（写入始终为 2） |
+
+Mode 4（`mode4` / `0x42`，控制中心 UI 显示为 **`Boost`**、托盘显示为 **`增强`**）会绕过
+EC 的 `180 W` 降功保护，**需要 230 W 及以上电源适配器**，只能显式选择：
+
+- 处于 `mode4` 时，内核 `platform_profile` 读回为 `performance`（桌面电源页显示「高性能」）。
+- 从桌面电源设置点击「高性能」始终写入普通 `performance`（`2`），`clevod` 会同步退出
+  Mode 4 并持久化为 `2`，不会对 180 W 电源用户误开启 Mode 4。详见 [mode4.md](mode4.md)。
 
 CLI/UI 写入后内核发出 profile 通知；桌面经 profile 写入后 daemon 在下一轮轮询
 同步当前模式并持久化，风扇读取失败也不会阻止同步。UI 只操作属于 `clevo-cc` 的
@@ -135,10 +142,12 @@ provider，其他驱动的 profile 不会被误当成 Clevo 接口。
 读取 `/sys/firmware/acpi/platform_profile*`；构建时检测头文件 API，兼顾发行版回移。
 需启用 `CONFIG_ACPI_PLATFORM_PROFILE`。注册失败不影响风扇和键盘功能。
 
-没有经过验证的固件当前模式查询，因此驱动首次加载且没有已保存模式时，当前模式
-读回可能返回 `ENODATA`。注册本身不切换模式；先经 CLI 成功设置一次，或让 daemon
-恢复已保存模式，之后桌面即可读回。状态表示此驱动最后一次成功写入，无法识别绕过
-驱动的固件内部模式变化。
+在支持 H2RAM 回读（`_DSM` `0x6B`/`0x73` 读取 `EC_RAM[0x01D9]`）的固件上，驱动启动探测
+通过后会暴露只读节点 `/sys/devices/platform/CLV0001:00/ec_perf_reg`，并在冷启动首次
+写入前用它作为 `perf_mode` 和 `platform_profile` 的回读来源，避免冷启动报 `ENODATA`。
+注意该寄存器只反映 EC 侧档位（`& 0x0D`），不代表 BIOS/SMM/NVPCF 逻辑功耗表；首次写入
+之后仍优先返回本会话写入值。不支持 H2RAM 回读的固件在首次写入前仍返回 `ENODATA` /
+`unknown`。注册本身不切换模式。
 
 ## 安装后验收
 
