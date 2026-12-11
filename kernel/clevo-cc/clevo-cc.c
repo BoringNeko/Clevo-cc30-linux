@@ -118,12 +118,16 @@ enum clevo_fan_mode {
 	CLEVO_MODE_CUSTOM,
 };
 
+/* EC Mode 4 / Boost bit in DCHU 121/25 (0x40: EC Mode 4 + Boost fan curve). */
+#define CLEVO_PERF_BOOST_BIT BIT(6)
+
 /* Driver-visible performance modes (DCHU 121/25 values). */
 enum clevo_perf_mode {
 	CLEVO_PERF_QUIET = 0,
 	CLEVO_PERF_PWRSAVING = 1,
 	CLEVO_PERF_PERFORMANCE = 2,
 	CLEVO_PERF_ENTERTAINMENT = 3,
+	CLEVO_PERF_MODE4 = CLEVO_PERF_PERFORMANCE | CLEVO_PERF_BOOST_BIT,
 };
 
 static bool force_mux;
@@ -396,18 +400,19 @@ static int clevo_cc_set_fan_mode(struct clevo_cc *cc, u32 mode)
 }
 
 /*
- * Set the performance mode via command 121 sub-command 25 (values 0..3).
+ * Set the performance mode via command 121 sub-command 25 (values 0..3 or
+ * 0x42 for EC Mode 4 / Boost).
  *
  * The firmware gates this on the PSF4 capability bit and rejects unsupported
  * values with 0x80000002, which the caller surfaces as -EOPNOTSUPP. The
  * firmware also applies an internal APPM mapping to the EC; we only send the
- * logical mode value, matching the Control Center.
+ * logical mode value (plus bit 6 for Mode 4), matching the Control Center.
  */
 static int clevo_cc_set_perf_mode(struct clevo_cc *cc, u32 mode)
 {
 	int err;
 
-	if (mode > CLEVO_PERF_ENTERTAINMENT)
+	if (mode > CLEVO_PERF_ENTERTAINMENT && mode != CLEVO_PERF_MODE4)
 		return -EINVAL;
 	mutex_lock(&cc->perf_lock);
 	err = clevo_cc_perf_supported(cc);
@@ -441,6 +446,7 @@ static int clevo_cc_profile_get(struct clevo_cc *cc,
 		*profile = PLATFORM_PROFILE_LOW_POWER;
 		break;
 	case CLEVO_PERF_PERFORMANCE:
+	case CLEVO_PERF_MODE4:
 		*profile = PLATFORM_PROFILE_PERFORMANCE;
 		break;
 	case CLEVO_PERF_ENTERTAINMENT:
@@ -995,6 +1001,8 @@ static const char *clevo_cc_perf_name(enum clevo_perf_mode mode)
 		return "performance";
 	case CLEVO_PERF_ENTERTAINMENT:
 		return "entertainment";
+	case CLEVO_PERF_MODE4:
+		return "mode4";
 	default:
 		return "quiet";
 	}
@@ -1798,8 +1806,8 @@ static DEVICE_ATTR_RO(raw_curve);
  *
  * Read reports the last value written this session (or "unknown" if nothing
  * has been set, since the firmware does not report the current mode reliably).
- * Write accepts quiet / pwrsaving / performance / entertainment, mapped to
- * DCHU 121/25 values 0..3.
+ * Write accepts quiet / pwrsaving / performance / entertainment / mode4,
+ * mapped to DCHU 121/25 values 0..3 and 0x42 (66, EC Mode 4 / Boost).
  */
 static ssize_t perf_mode_show(struct device *dev, struct device_attribute *attr,
 			      char *buf)
@@ -1832,6 +1840,8 @@ static ssize_t perf_mode_store(struct device *dev, struct device_attribute *attr
 		mode = CLEVO_PERF_PERFORMANCE;
 	else if (sysfs_streq(buf, "entertainment"))
 		mode = CLEVO_PERF_ENTERTAINMENT;
+	else if (sysfs_streq(buf, "mode4"))
+		mode = CLEVO_PERF_MODE4;
 	else
 		return -EINVAL;
 

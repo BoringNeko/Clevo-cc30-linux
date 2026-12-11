@@ -12,6 +12,7 @@
 //! Version `0x0100` adds TurboFan, MSHybrid switch, NVIDIA PowerOff and slow
 //! fan flags. Unknown versions are reported, never guessed at.
 
+use crate::command::POWER_MODE_MODE4;
 use crate::constants::PAYLOAD_LEN;
 use crate::error::ProtoError;
 
@@ -45,7 +46,7 @@ impl PowerModeSupport {
         match mode_value {
             0 => self.quiet,
             1 => self.power_saving,
-            2 => self.performance,
+            2 | POWER_MODE_MODE4 => self.performance,
             3 => self.entertainment,
             _ => false,
         }
@@ -279,6 +280,27 @@ mod tests {
             parse_capabilities(&p),
             Err(ProtoError::UnknownPage7Version(0x0200))
         );
+    }
+
+    #[test]
+    fn mode4_tracks_performance_and_bare_4_is_rejected() {
+        let supported = PowerModeSupport {
+            quiet: false,
+            power_saving: false,
+            performance: true,
+            entertainment: false,
+        };
+        assert!(supported.supports(POWER_MODE_MODE4));
+        assert!(!supported.supports(4));
+
+        let unsupported = PowerModeSupport {
+            quiet: true,
+            power_saving: true,
+            performance: false,
+            entertainment: true,
+        };
+        assert!(!unsupported.supports(POWER_MODE_MODE4));
+        assert!(!unsupported.supports(4));
     }
 
     #[test]

@@ -49,6 +49,7 @@ pub const PERF_MODES: &[(&str, u8)] = &[
     ("pwrsaving", 1),
     ("performance", 2),
     ("entertainment", 3),
+    ("mode4", clevo_proto::command::POWER_MODE_MODE4),
 ];
 
 /// Resolve a fan-mode name to its `121/1` value.

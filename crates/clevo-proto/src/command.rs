@@ -24,8 +24,16 @@ pub const CMD_MAIN: Command = Command(121);
 /// `CMD_MAIN` sub-command selecting the fan mode (`0` auto, `8` quiet).
 pub const SUB_FAN_MODE: u8 = 1;
 
-/// `CMD_MAIN` sub-command selecting the power/situational mode (`0..=3`).
+/// `CMD_MAIN` sub-command selecting the power/situational mode (`0..=3`, or `0x42` for EC Mode 4).
 pub const SUB_POWER_MODE: u8 = 25;
+
+/// EC Mode 4 / Boost value for [`SUB_POWER_MODE`] (`performance (2) | bit 6 (0x40)`).
+///
+/// Selects Performance BIOS/NVPCF power tables while placing the EC into Mode 4
+/// (Boost fan curve and bypassing the 180 W `_Q6C` throttle trap; requires a
+/// 230 W+ power adapter). Never send bare `4` (`0x19000004`), which firmware
+/// rejects with `0x80000002`.
+pub const POWER_MODE_MODE4: u8 = 0x42;
 
 /// Read PSF2 feature flags through GCMD.
 pub const CMD_FEATURES: Command = Command(122);

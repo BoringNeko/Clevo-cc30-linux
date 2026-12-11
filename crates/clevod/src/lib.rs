@@ -163,10 +163,12 @@ mod tests {
             let v = fan_mode_value(name).unwrap();
             assert_eq!(fan_mode_name(v), Some(name));
         }
-        for name in ["quiet", "pwrsaving", "performance", "entertainment"] {
+        for name in ["quiet", "pwrsaving", "performance", "entertainment", "mode4"] {
             let v = perf_mode_value(name).unwrap();
             assert_eq!(perf_mode_name(v), Some(name));
         }
+        assert_eq!(perf_mode_value("mode4"), Some(0x42));
+        assert_eq!(perf_mode_name(4), None);
     }
 
     struct GcmdTransport {
@@ -893,5 +895,132 @@ mod tests {
         assert_ne!(service.factory_curve(), Some(curve()));
 
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn mode4_gcmd_validation_and_persistence() {
+        let fixture = include_str!("../../../fixtures/gcmd.fixture");
+        for (tag, text, success) in [
+            ("supported", fixture.to_string(), true),
+            ("no-gate", fixture.replace("04300000", "00300000"), false),
+            ("no-app", fixture.replace("83080000", "82080000"), false),
+        ] {
+            let writes = Arc::new(Mutex::new(0));
+            let transport = GcmdTransport {
+                mock: MockTransport::from_fixture_str(&text).unwrap(),
+                writes: writes.clone(),
+            };
+            let path = temp_config(&format!("mode4-gcmd-{tag}"));
+            let service = Service::new(Box::new(transport)).with_config_path(Some(path.clone()));
+            assert_eq!(
+                service.set_perf_mode("mode4").ok(),
+                success.then_some(0x42),
+                "{tag}"
+            );
+            assert_eq!(*writes.lock().unwrap(), usize::from(success), "{tag}");
+            assert_eq!(
+                service.to_config().perf_mode,
+                success.then_some(0x42),
+                "{tag}"
+            );
+            if success {
+                let reloaded = config::load(&path).unwrap();
+                assert_eq!(reloaded.perf_mode, Some(0x42));
+            }
+            let _ = std::fs::remove_dir_all(path.parent().unwrap());
+        }
+    }
+
+    #[test]
+    fn external_performance_switch_exits_mode4_and_persists_2() {
+        struct LiveModeTransport {
+            mock: MockTransport,
+            live_perf: Arc<Mutex<Option<u8>>>,
+        }
+        impl Transport for LiveModeTransport {
+            fn execute(
+                &self,
+                command: u32,
+                payload: &[u8; PAYLOAD_LEN],
+            ) -> Result<Vec<u8>, TransportError> {
+                if command == CMD_MAIN.get()
+                    && payload[3] == clevo_proto::command::SUB_POWER_MODE
+                {
+                    *self.live_perf.lock().unwrap() = Some(payload[0]);
+                    return Ok(Vec::new());
+                }
+                self.mock.execute(command, payload)
+            }
+            fn read_app_settings(
+                &self,
+                page: u8,
+                offset: u16,
+                len: u16,
+            ) -> Result<Vec<u8>, TransportError> {
+                self.mock.read_app_settings(page, offset, len)
+            }
+            fn write_app_settings(
+                &self,
+                page: u8,
+                offset: u16,
+                data: &[u8],
+            ) -> Result<(), TransportError> {
+                self.mock.write_app_settings(page, offset, data)
+            }
+            fn current_modes(&self) -> Result<(Option<u8>, Option<u8>), TransportError> {
+                Ok((None, *self.live_perf.lock().unwrap()))
+            }
+            fn kind(&self) -> TransportKind {
+                TransportKind::Driver
+            }
+            fn writable(&self) -> bool {
+                true
+            }
+        }
+
+        let live_perf = Arc::new(Mutex::new(Some(0x42)));
+        let transport = LiveModeTransport {
+            mock: MockTransport::from_fixture_str(FIXTURE).unwrap(),
+            live_perf: Arc::clone(&live_perf),
+        };
+        let path = temp_config("mode4-exit-by-desktop");
+        let service = Service::new(Box::new(transport)).with_config_path(Some(path.clone()));
+        assert_eq!(service.set_perf_mode("mode4").unwrap(), 0x42);
+        assert_eq!(config::load(&path).unwrap().perf_mode, Some(0x42));
+
+        // Desktop platform_profile = performance writes 2 directly to the driver.
+        *live_perf.lock().unwrap() = Some(2);
+        service.sync_modes();
+        assert_eq!(service.to_config().perf_mode, Some(2));
+        assert_eq!(config::load(&path).unwrap().perf_mode, Some(2));
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn mode4_replay_preserves_option_a_write_order() {
+        let transport = RecordingTransport {
+            replay: Some(MockTransport::from_fixture_str(FIXTURE).unwrap()),
+            ..RecordingTransport::default()
+        };
+        let service = Service::new(Box::new(transport.clone()));
+        let cfg = config::Config {
+            fan_curve: Some(config::FanCurveWire::from_curve(&curve())),
+            fan_mode: Some(6),
+            perf_mode: Some(0x42),
+            apply_on_start: true,
+            ..config::Config::default()
+        };
+
+        assert!(service.apply_saved(&cfg).is_empty());
+        let writes = transport.writes();
+        assert_eq!(writes.len(), 3);
+        assert_eq!(writes[0].0, CMD_FAN_CURVE_WRITE.get());
+        assert_eq!(writes[1].0, CMD_MAIN.get());
+        assert_eq!(writes[1].1[3], SUB_FAN_MODE);
+        assert_eq!(writes[1].1[0], 6);
+        assert_eq!(writes[2].0, CMD_MAIN.get());
+        assert_eq!(writes[2].1[3], clevo_proto::command::SUB_POWER_MODE);
+        assert_eq!(writes[2].1[0], 0x42);
     }
 }

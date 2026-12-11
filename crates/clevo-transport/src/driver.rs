@@ -312,6 +312,7 @@ fn perf_mode_name(value: u32) -> TransportResult<&'static str> {
         1 => Ok("pwrsaving"),
         2 => Ok("performance"),
         3 => Ok("entertainment"),
+        0x42 => Ok("mode4"),
         other => Err(TransportError::Unsupported(format!(
             "performance mode {other} has no driver name"
         ))),
@@ -506,6 +507,7 @@ fn perf_mode_value(name: &str) -> Option<u8> {
         "pwrsaving" => Some(1),
         "performance" => Some(2),
         "entertainment" => Some(3),
+        "mode4" => Some(0x42),
         _ => None,
     }
 }
@@ -834,6 +836,25 @@ mod tests {
                 .trim(),
             "performance"
         );
+    }
+
+    #[test]
+    fn writes_and_reads_mode4_and_rejects_bare_4() {
+        let fake = FakeSysfs::new("mode4");
+        let t = fake.transport();
+        let payload = build_subcommand_payload(0x42, SUB_POWER_MODE);
+        t.execute(CMD_MAIN.get(), &payload).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(fake.root.join("perf_mode"))
+                .unwrap()
+                .trim(),
+            "mode4"
+        );
+        assert_eq!(t.current_modes().unwrap().1, Some(0x42));
+
+        let bad = build_subcommand_payload(4, SUB_POWER_MODE);
+        let err = t.execute(CMD_MAIN.get(), &bad).unwrap_err();
+        assert!(matches!(err, TransportError::Unsupported(_)));
     }
 
     #[test]

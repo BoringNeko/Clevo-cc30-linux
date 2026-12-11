@@ -10,6 +10,7 @@ typedef uint32_t u32;
 #define CLEVO_CMD_EXTENDED_FEATURES 96
 #define CLEVO_CMD_SUPPORTED_APPS 16
 #define CLEVO_SUB_PERF_MODE 25
+#define CLEVO_PERF_BOOST_BIT BIT(6)
 #include "enums.c"
 enum platform_profile_option {
     PLATFORM_PROFILE_LOW_POWER, PLATFORM_PROFILE_COOL,
@@ -36,7 +37,7 @@ static int clevo_cc_gcmd_read(struct clevo_cc *cc, u32 command, u32 *value)
 static int clevo_cc_main_cmd(struct clevo_cc *cc, u32 sub, u32 mode)
 {
     assert(cc->perf_lock);
-    assert(sub == 25 && mode < 4);
+    assert(sub == 25 && (mode < 4 || mode == CLEVO_PERF_MODE4));
     writes++;
     last_mode = mode;
     return write_error;
@@ -65,6 +66,18 @@ int main(void)
     before = writes;
     assert(clevo_cc_profile_set(&cc, PLATFORM_PROFILE_COOL) == -EOPNOTSUPP);
     assert(clevo_cc_set_perf_mode(&cc, 4) == -EINVAL);
+    assert(writes == before);
+    /* Mode 4 (0x42) maps to performance for platform_profile reads, while
+     * desktop performance writes stay on standard performance (2). */
+    assert(!clevo_cc_set_perf_mode(&cc, CLEVO_PERF_MODE4));
+    assert(last_mode == 0x42 && cc.perf_mode == CLEVO_PERF_MODE4);
+    assert(!clevo_cc_profile_get(&cc, &current) &&
+           current == PLATFORM_PROFILE_PERFORMANCE);
+    assert(!clevo_cc_profile_set(&cc, PLATFORM_PROFILE_PERFORMANCE));
+    assert(last_mode == CLEVO_PERF_PERFORMANCE &&
+           cc.perf_mode == CLEVO_PERF_PERFORMANCE);
+    assert(!clevo_cc_set_perf_mode(&cc, CLEVO_PERF_ENTERTAINMENT));
+    before = writes;
     features = 0;
     assert(clevo_cc_profile_set(&cc, profiles[0]) == -EOPNOTSUPP);
     features = BIT(2); apps = 0;
