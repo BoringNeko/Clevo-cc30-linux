@@ -17,6 +17,7 @@
  */
 
 #include <linux/acpi.h>
+#include <linux/bitops.h>
 #include <linux/delay.h>
 #include <linux/dmi.h>
 #include <linux/hwmon.h>
@@ -45,6 +46,11 @@
 #define CLEVO_CMD_MAIN 121
 #define CLEVO_CMD_KEYBOARD_RGB 103
 #define CLEVO_CMD_SETTINGS 4
+#define CLEVO_SUB_BIOS_FEATURES 0x08
+#define CLEVO_BIOS_FEATURES_V1_HI 0x01
+#define CLEVO_BIOS_FEATURES_V1_LO 0x00
+#define CLEVO_BIOS_FEATURES_MUX_OFFSET 18
+#define CLEVO_BIOS_FEATURES_MUX_BIT BIT(0)
 #define CLEVO_SUB_MUX_READ 0x15
 #define CLEVO_SUB_MUX_WRITE 0x16
 #define CLEVO_MUX_INTEGRATED 1
@@ -120,9 +126,15 @@ enum clevo_perf_mode {
 	CLEVO_PERF_ENTERTAINMENT = 3,
 };
 
+static bool force_mux;
+module_param(force_mux, bool, 0444);
+MODULE_PARM_DESC(force_mux,
+		 "Allow MUX mode switching (PK04/0x16) on unverified models whose firmware advertises MUX support");
+
 struct clevo_cc {
 	struct acpi_device *adev;
 	acpi_handle fan_period_ec;
+	bool fan_period_has_rpm3;
 	u8 dsm_guid[16];
 	enum clevo_fan_mode fan_mode;
 	enum clevo_perf_mode perf_mode;
@@ -130,7 +142,8 @@ struct clevo_cc {
 	struct mutex perf_lock;
 	struct mutex charge_lock;
 	struct mutex mux_lock;
-	bool mux_available;
+	bool mux_status_available;
+	bool mux_write_available;
 	u8 mux_requested;
 #if IS_REACHABLE(CONFIG_ACPI_PLATFORM_PROFILE)
 #ifdef CLEVO_PROFILE_DEVICE_API
@@ -989,50 +1002,44 @@ static const char *clevo_cc_perf_name(enum clevo_perf_mode mode)
 
 static const char * const clevo_cc_fan_period_fields[] = { "RPM1", "RPM2", "RPM3" };
 
-static bool clevo_cc_is_p15_23_colo2(void)
+static bool clevo_cc_is_acpi_field(acpi_handle parent, const char *name)
 {
-	return dmi_match(DMI_SYS_VENDOR, "COLORFUL") &&
-	       dmi_match(DMI_PRODUCT_NAME, "P15 23") &&
-	       dmi_match(DMI_BOARD_NAME, "P15 23") &&
-	       dmi_match(DMI_BIOS_VERSION, "1.07.04COLO2");
+	acpi_handle field;
+	acpi_object_type type;
+
+	if (ACPI_FAILURE(acpi_get_handle(parent, (acpi_string)name, &field)) ||
+	    ACPI_FAILURE(acpi_get_type(field, &type)))
+		return false;
+
+	return type == ACPI_TYPE_LOCAL_REGION_FIELD ||
+	       type == ACPI_TYPE_FIELD_UNIT;
 }
 
-static acpi_handle clevo_cc_find_fan_periods(void)
+static acpi_status clevo_cc_match_ec_dev(acpi_handle handle, u32 level,
+					 void *context, void **return_value)
 {
-	acpi_handle ec, field;
-	unsigned int index;
+	acpi_handle *ec_out = context;
 
-	if (!clevo_cc_is_p15_23_colo2())
-		return NULL;
+	if (!clevo_cc_is_acpi_field(handle, "RPM1") ||
+	    !clevo_cc_is_acpi_field(handle, "RPM2"))
+		return AE_OK;
 
-	if (ACPI_FAILURE(acpi_get_handle(NULL, "\\_SB.PC00.LPCB.EC", &ec)))
-		return NULL;
-
-	for (index = 0; index < ARRAY_SIZE(clevo_cc_fan_period_fields); index++) {
-		acpi_object_type type;
-
-		if (ACPI_FAILURE(acpi_get_handle(ec, (acpi_string)clevo_cc_fan_period_fields[index],
-						&field)) ||
-		    ACPI_FAILURE(acpi_get_type(field, &type)) ||
-		    (type != ACPI_TYPE_LOCAL_REGION_FIELD && type != ACPI_TYPE_FIELD_UNIT))
-			return NULL;
-	}
-
-	return ec;
+	*ec_out = handle;
+	return AE_CTRL_TERMINATE;
 }
 
-static int clevo_cc_read_fan_periods(struct clevo_cc *cc, u16 periods[3])
+static int clevo_cc_read_fan_periods_raw(acpi_handle ec, bool has_rpm3, u16 periods[3])
 {
+	unsigned int count = has_rpm3 ? 3 : 2;
 	unsigned int index;
 
-	if (!cc->fan_period_ec)
-		return -EOPNOTSUPP;
-
-	for (index = 0; index < ARRAY_SIZE(clevo_cc_fan_period_fields); index++) {
+	periods[2] = 0;
+	for (index = 0; index < count; index++) {
 		unsigned long long value;
 
-		if (ACPI_FAILURE(acpi_evaluate_integer(cc->fan_period_ec,
-					(acpi_string)clevo_cc_fan_period_fields[index], NULL, &value)))
+		if (ACPI_FAILURE(acpi_evaluate_integer(ec,
+					(acpi_string)clevo_cc_fan_period_fields[index],
+					NULL, &value)))
 			return -EIO;
 		if (value > U16_MAX)
 			return -EPROTO;
@@ -1040,6 +1047,93 @@ static int clevo_cc_read_fan_periods(struct clevo_cc *cc, u16 periods[3])
 	}
 
 	return 0;
+}
+
+static bool clevo_cc_period_close(u16 a, u16 b)
+{
+	u32 hi, diff;
+
+	if (a == 0 && b == 0)
+		return true;
+	if (a == 0 || b == 0)
+		return false;
+
+	hi = a > b ? a : b;
+	diff = a > b ? a - b : b - a;
+	/* Allow ~12.5% + 16 ticks for fan speed change between the two reads. */
+	return diff <= (hi / 8) + 16;
+}
+
+static bool clevo_cc_fan_periods_match(const u16 direct[3], const u16 cmd[3])
+{
+	unsigned int index;
+
+	for (index = 0; index < 3; index++) {
+		if (!clevo_cc_period_close(direct[index], cmd[index]))
+			return false;
+	}
+
+	return true;
+}
+
+/*
+ * Discover the ACPI EC device (PNP0C09) exposing RPM1/RPM2 (and optional RPM3)
+ * fields and cross-check byte order and layout once against command 12.
+ * Direct reads happen immediately before command 12 because PK0C snapshots
+ * RPM1/2/3 before running its slower EC transactions.
+ */
+static acpi_handle clevo_cc_find_fan_periods(struct clevo_cc *cc, struct device *dev)
+{
+	acpi_handle ec = NULL;
+	u8 payload[CLEVO_PAYLOAD_LEN];
+	u16 direct[3], cmd[3];
+	size_t len = 0;
+	bool has_rpm3;
+	int err;
+
+	acpi_get_devices("PNP0C09", clevo_cc_match_ec_dev, &ec, NULL);
+	if (!ec)
+		return NULL;
+
+	has_rpm3 = clevo_cc_is_acpi_field(ec, "RPM3");
+	err = clevo_cc_read_fan_periods_raw(ec, has_rpm3, direct);
+	if (err) {
+		dev_info(dev, "direct fan_periods read failed during probe (%d); using command 12\n",
+			 err);
+		return NULL;
+	}
+
+	err = clevo_cc_dsm_buffer(cc, CLEVO_CMD_FAN_STATUS, payload,
+				  sizeof(payload), &len);
+	if (err || len < CLEVO_FAN_STATUS_MIN_LEN) {
+		dev_info(dev, "command 12 cross-check unavailable during probe (%d, len=%zu); disabling direct fan_periods\n",
+			 err, len);
+		return NULL;
+	}
+
+	cmd[0] = (payload[2] << 8) | payload[3];
+	cmd[1] = (payload[4] << 8) | payload[5];
+	cmd[2] = (payload[6] << 8) | payload[7];
+	if (!clevo_cc_fan_periods_match(direct, cmd)) {
+		dev_info(dev,
+			 "direct fan_periods (%u,%u,%u) do not match command 12 (%u,%u,%u); using command 12\n",
+			 direct[0], direct[1], direct[2], cmd[0], cmd[1], cmd[2]);
+		return NULL;
+	}
+
+	cc->fan_period_has_rpm3 = has_rpm3;
+	dev_info(dev, "direct fan_periods verified against command 12 (%u,%u,%u)\n",
+		 direct[0], direct[1], direct[2]);
+	return ec;
+}
+
+static int clevo_cc_read_fan_periods(struct clevo_cc *cc, u16 periods[3])
+{
+	if (!cc->fan_period_ec)
+		return -EOPNOTSUPP;
+
+	return clevo_cc_read_fan_periods_raw(cc->fan_period_ec,
+					     cc->fan_period_has_rpm3, periods);
 }
 
 static ssize_t fan_periods_show(struct device *dev, struct device_attribute *attr, char *buf)
@@ -2007,6 +2101,19 @@ static ssize_t flexicharger_store(struct device *dev, struct device_attribute *a
 }
 static DEVICE_ATTR_RW(flexicharger);
 
+/* Models whose PK04/0x16 SMM MUX write path has been hardware-verified. */
+static const struct dmi_system_id clevo_cc_mux_write_dmi[] = {
+	{
+		.ident = "COLORFUL P15 23",
+		.matches = {
+			DMI_EXACT_MATCH(DMI_SYS_VENDOR, "COLORFUL"),
+			DMI_EXACT_MATCH(DMI_PRODUCT_NAME, "P15 23"),
+			DMI_EXACT_MATCH(DMI_BOARD_NAME, "P15 23"),
+		},
+	},
+	{ }
+};
+
 static bool clevo_cc_mux_mode_valid(u8 mode)
 {
 	return mode >= CLEVO_MUX_INTEGRATED && mode <= CLEVO_MUX_HYBRID;
@@ -2037,9 +2144,34 @@ static int clevo_cc_mux_read(struct clevo_cc *cc, u8 *mode, u8 *mask)
 
 	*mode = out[0];
 	*mask = out[1] & CLEVO_MUX_SUPPORTED_BITS;
-	if (!clevo_cc_mux_mode_valid(*mode) || !*mask)
+	if (!clevo_cc_mux_mode_valid(*mode) || !(*mask & BIT(*mode - 1)))
 		return -EOPNOTSUPP;
 	return 0;
+}
+
+/*
+ * Generic read-only MUX probe matching the vendor Control Center contract:
+ *   1. PK04/0x08 returns feature-table v1.0 ([0]=1, [1]=0) with CCF0 bit 24
+ *      (byte 18 bit 0, SupportMSHybrid_dGPU_iGPUSwicth) set.
+ *   2. PK04/0x15 returns a valid boot mode within the reported mask and at
+ *      least two switchable modes.
+ */
+static bool clevo_cc_mux_probe(struct clevo_cc *cc)
+{
+	u8 out[CLEVO_PAYLOAD_LEN + 1];
+	u8 mode, mask;
+
+	if (clevo_cc_mux_request(cc, CLEVO_SUB_BIOS_FEATURES, 0, out))
+		return false;
+	if (out[0] != CLEVO_BIOS_FEATURES_V1_HI ||
+	    out[1] != CLEVO_BIOS_FEATURES_V1_LO ||
+	    !(out[CLEVO_BIOS_FEATURES_MUX_OFFSET] & CLEVO_BIOS_FEATURES_MUX_BIT))
+		return false;
+
+	if (clevo_cc_mux_read(cc, &mode, &mask))
+		return false;
+
+	return hweight8(mask) >= 2;
 }
 
 static ssize_t mux_status_show(struct device *dev, struct device_attribute *attr, char *buf)
@@ -2066,6 +2198,8 @@ static ssize_t mux_mode_store(struct device *dev, struct device_attribute *attr,
 	u8 target, mode, mask;
 	int err;
 
+	if (!cc->mux_write_available)
+		return -EOPNOTSUPP;
 	err = kstrtou8(buf, 10, &target);
 	if (err)
 		return err;
@@ -2114,8 +2248,9 @@ static umode_t clevo_cc_attr_visible(struct kobject *kobj, struct attribute *att
 
 	if (attr == &dev_attr_fan_periods.attr && (!cc || !cc->fan_period_ec))
 		return 0;
-	if ((attr == &dev_attr_mux_status.attr || attr == &dev_attr_mux_mode.attr) &&
-	    (!cc || !cc->mux_available))
+	if (attr == &dev_attr_mux_status.attr && (!cc || !cc->mux_status_available))
+		return 0;
+	if (attr == &dev_attr_mux_mode.attr && (!cc || !cc->mux_write_available))
 		return 0;
 	return attr->mode;
 }
@@ -2173,8 +2308,14 @@ static int clevo_cc_probe(struct platform_device *pdev)
 	       "\xe4\x24\xf2\x93\xdc\xfb\xbf\x4b\xad\xd6\xdb\x71\xbd\xc0\xaf\xad",
 	       16);
 
-	cc->fan_period_ec = clevo_cc_find_fan_periods();
-	cc->mux_available = clevo_cc_is_p15_23_colo2();
+	cc->fan_period_ec = clevo_cc_find_fan_periods(cc, &pdev->dev);
+	cc->mux_status_available = clevo_cc_mux_probe(cc);
+	if (cc->mux_status_available) {
+		cc->mux_write_available = dmi_check_system(clevo_cc_mux_write_dmi) || force_mux;
+		if (!cc->mux_write_available)
+			dev_info(&pdev->dev,
+				 "graphics MUX detected (read-only on unverified model); load with force_mux=1 to enable switching\n");
+	}
 	platform_set_drvdata(pdev, cc);
 
 	hwmon = devm_hwmon_device_register_with_info(

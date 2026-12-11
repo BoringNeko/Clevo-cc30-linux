@@ -1245,12 +1245,22 @@ held fixed or replay after reboot.
 
 ## 18. Graphics MUX
 
-The `clevo-cc` driver exposes MUX controls on COLORFUL P15 23 with a matching
-P15 23 board and BIOS `1.07.04COLO2`. It calls `CLV0001` DCHU `_DSM`
-function 4 with `Package { Buffer(256) }`. Selector `0x15` reads the boot
-mode and supported mask from reply bytes 0 and 1. Selector `0x16` submits
-the target mode in request byte 1. The driver serializes reads and writes and
-checks the requested mode against the firmware mask before submitting it.
+The `clevo-cc` driver probes MUX capability generically via `CLV0001` DCHU
+`_DSM` function 4 (`PK04`, `Package { Buffer(256) }`):
+1. Selector `0x08` (BIOS feature table `wmi_4_sub8`) must return version v1.0
+   (`[0]=0x01, [1]=0x00`) with byte 18 bit 0 (`CCF0` bit 24,
+   `SupportMSHybrid_dGPU_iGPUSwicth`) set.
+2. Selector `0x15` must return a valid boot mode (`1..3`) included in reply
+   byte 1's supported mask (`& 0x07`) with at least two switchable modes.
+
+When both checks pass, `mux_status` is exposed read-only. Switching via
+`mux_mode` (selector `0x16`, which writes `PRM0=0x1B, SSMP=0xC0`) is enabled
+automatically on verified models (`COLORFUL` / `P15 23` / `P15 23`, independent
+of BIOS version — DSDT inspection confirmed identical `PK04` `0x08`/`0x15`/`0x16`
+and `RPM1/2/3` layouts on both `1.07.04COLO2` and `1.07.09COLO1`), and can be
+explicitly unlocked on other matching models via `clevo_cc.force_mux=1`. The
+driver serializes reads and writes and checks the requested mode against the
+firmware mask before submitting it.
 
 On this firmware the mask is `0x06`. Bit 0 corresponds to mode 1, so the
 firmware offers `discrete` (2) and `hybrid` (3). The bit for `integrated`
@@ -1290,6 +1300,13 @@ each reboot and checked PCI device enumeration and the DRM eDP connectors after 
 In hybrid mode, a separate OpenGL check used Intel by default and NVIDIA with
 `prime-run glxinfo -B`. External display routing and NVIDIA Runtime D3 in
 hybrid mode still need hardware verification.
+
+On Arch Linux with kernel `7.3.7-arch1-1` and BIOS `1.07.09COLO1` (2026-12-12),
+the generic probe path was also verified live: `clevo-cc` matched `PNP0C09` EC
+`RPM1`/`RPM2`/`RPM3` against command 12 (`direct fan_periods verified against
+command 12 (1344,0,0)`), passed both `PK04/0x08` and `PK04/0x15` checks, exposed
+`fan_periods`, `mux_status` (`3 6 0`), and `mux_mode`, and `clevod` ran 2000 ms
+direct fan-period polling with steady `gpe6E`.
 
 Use the following commands to read the boot mode and inspect the display
 topology after reboot.

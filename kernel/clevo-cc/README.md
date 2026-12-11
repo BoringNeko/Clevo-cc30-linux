@@ -19,7 +19,7 @@ exposes fan monitoring and fan-mode control through `hwmon` and sysfs.
 |---|---|---|
 | `hwmon fan1_input` / `fan2_input` | read | implemented (CPU, GPU1 rpm) |
 | `hwmon temp1_input` | read | implemented (GPU1 °C; `-ENODATA` when the EC reports none) |
-| `sysfs fan_periods` | read | CPU, GPU1 and GPU2 rotation periods as decimal integers; verified COLORFUL P15 23 firmware only |
+| `sysfs fan_periods` | read | CPU, GPU1 and GPU2 rotation periods as decimal integers; auto-enabled when EC `RPM1`/`RPM2` match command 12 |
 | `sysfs fan_mode` | rw | `auto` / `quiet` / `max` / `maxq` / `custom` |
 | `sysfs fan_curve` | rw | read (command 13) and write (command 14) |
 | `sysfs raw_status` / `raw_curve` | read | diagnostic hex dumps (for re-verifying offsets) |
@@ -34,16 +34,22 @@ exposes fan monitoring and fan-mode control through `hwmon` and sysfs.
 `quiet`=8. `perf_mode` values map to `121/25`: quiet=0, pwrsaving=1,
 performance=2, entertainment=3.
 
-On COLORFUL P15 23 with BIOS `1.07.04COLO2`, `fan_periods` and the hwmon fan
-inputs read the same named ACPI memory fields as command 12, but skip its
-extra EC transactions. A zero period means zero RPM. If the direct read
-fails, these interfaces return an error rather than running command 12.
-`raw_status` and the hwmon GPU temperature still use command 12.
+At probe time, the driver locates an ACPI EC (`PNP0C09`) exposing `RPM1`/`RPM2`
+(and optional `RPM3`) region fields and cross-checks them once against command
+12. When the readings match, `fan_periods` and the hwmon fan inputs read those
+ACPI fields directly and skip command 12's extra EC transactions. A zero period
+means zero RPM. If a direct read later fails, these interfaces return an error
+rather than running command 12. `raw_status` and the hwmon GPU temperature still
+use command 12.
 
-The two MUX attributes are available on COLORFUL P15 23 with BIOS
-`1.07.04COLO2`. The firmware supports mode `2` (discrete) and `3` (hybrid).
-For desktop use, submit the target through `clevod` with PolicyKit and check
-the boot mode after reboot. [MUX protocol and hardware verification](../../docs/hardware-notes.md#18-graphics-mux)
+`mux_status` is exposed generically whenever firmware advertises MUX support via
+`PK04/0x08` (feature table v1.0, byte 18 bit 0 / `CCF0` bit 24) and `PK04/0x15`
+reports a valid boot mode with at least two switchable modes. `mux_mode`
+switching (`PK04/0x16`, which triggers a BIOS SMM call) is enabled automatically
+on verified chassis models (such as COLORFUL P15 23, regardless of BIOS version)
+and can be unlocked on other probing-capable models with the module parameter
+`force_mux=1`. For desktop use, submit the target through `clevod` with
+PolicyKit and check the boot mode after reboot. [MUX protocol and hardware verification](../../docs/hardware-notes.md#18-graphics-mux)
 
 `fan_mode`/`perf_mode` report the last value written this session (fan_mode
 defaults to `auto`, perf_mode to `unknown`); the firmware does not report the

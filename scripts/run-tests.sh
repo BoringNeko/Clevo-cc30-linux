@@ -78,6 +78,7 @@ if [ "$WANT_RUST" = 1 ]; then
     try bash scripts/tests-kernel-gcmd.sh
     try bash scripts/tests-kernel-profile.sh
     try bash scripts/tests-kernel-charge.sh
+    try bash scripts/tests-kernel-probe.sh
 fi
 
 if [ "$WANT_UI" = 1 ]; then
@@ -153,6 +154,9 @@ if [ "$WANT_KERNEL" = 1 ]; then
 
     step "Kernel: FlexiCharger payloads, validation and recovery"
     try bash scripts/tests-kernel-charge.sh
+
+    step "Kernel: generic fan_periods cross-check and MUX probe/gating"
+    try bash scripts/tests-kernel-probe.sh
 
     step "Kernel: build the clevo-cc module (from clean)"
     if [ -d "/lib/modules/$(uname -r)/build" ]; then

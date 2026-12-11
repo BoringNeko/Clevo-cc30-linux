@@ -78,8 +78,10 @@ UI added.
   full-status command that causes `gpe6E` bursts. The control center updates
   automatically. Without direct period reads, the 60-second rate limit
   remains in place. See [`docs/desktop-ui.md`](docs/desktop-ui.md).
-- **Graphics MUX** lets the overview page request discrete or hybrid graphics
-  on the COLORFUL P15 23 with BIOS `1.07.04COLO2`. PolicyKit authorizes the
+- **Graphics MUX** probes firmware support generically (`PK04` `0x08`/`0x15`)
+  to expose read-only status, and enables discrete/hybrid switching on verified
+  models such as the COLORFUL P15 23 regardless of BIOS version (other probing
+  models can opt in via `clevo_cc.force_mux=1`). PolicyKit authorizes the
   request and the firmware applies it on reboot. [Hardware verification](docs/hardware-notes.md#18-graphics-mux)
 - **Login autostart**: a switch in Settings > Application starts the current
   user's UI in the tray at login, with no main window. Both shells support it;
