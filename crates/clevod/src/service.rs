@@ -124,6 +124,8 @@ pub struct Service {
     last_fan_mode: AtomicU64,
     /// Last applied perf mode; `u64::MAX` means "unset".
     last_perf_mode: AtomicU64,
+    /// Monotonic generation bumped on every performance-mode write or external transition.
+    perf_mode_gen: AtomicU64,
     /// CPU TDP class used to convert the raw CPU temperature byte.
     tdp_class: clevo_proto::TdpClass,
     /// Where to persist user choices; `None` disables persistence.
@@ -145,6 +147,17 @@ struct FanPoll {
 /// Sentinel for "no mode applied yet" in the atomics above.
 const UNSET: u64 = u64::MAX;
 const UNKNOWN_KEYBOARD_TYPE: u8 = u8::MAX;
+
+/// Outcome of a delayed post-replay performance-mode verification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecheckOutcome {
+    /// Cancelled because the mode changed after the replay.
+    Cancelled,
+    /// Hardware already matched the expected mode; no write was needed.
+    Matched(u8),
+    /// Re-applied the expected performance mode to guard against firmware override.
+    Reapplied(u8),
+}
 
 /// A write request rejected by policy before reaching the hardware.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -221,6 +234,7 @@ impl Service {
             fan_poll: Mutex::new(FanPoll::default()),
             last_fan_mode: AtomicU64::new(UNSET),
             last_perf_mode: AtomicU64::new(UNSET),
+            perf_mode_gen: AtomicU64::new(0),
             // No conversion by default: correct on the reference machine and
             // the vendor's own behaviour for an unlisted CPU. Config overrides.
             tdp_class: clevo_proto::TdpClass::Raw,
@@ -678,9 +692,54 @@ impl Service {
         self.apply(SUB_POWER_MODE, value)?;
         self.last_perf_mode
             .store(u64::from(value), Ordering::SeqCst);
+        self.perf_mode_gen.fetch_add(1, Ordering::SeqCst);
         self.state.lock().unwrap().perf_mode = Some(value);
         self.persist();
         Ok(value)
+    }
+
+    /// Return `(perf_mode, generation)` for scheduling a delayed post-replay recheck.
+    pub fn perf_mode_recheck_token(&self) -> Option<(u8, u64)> {
+        let _guard = self.perf_lock.lock().unwrap();
+        let last = self.last_perf_mode.load(Ordering::SeqCst);
+        if last == UNSET {
+            None
+        } else {
+            Some((last as u8, self.perf_mode_gen.load(Ordering::SeqCst)))
+        }
+    }
+
+    /// Re-verify and, if needed, re-apply a previously replayed performance mode.
+    ///
+    /// Cancels automatically if the user or an external platform-profile write
+    /// changed the mode since `expected_gen` was recorded.
+    pub fn recheck_perf_mode(
+        &self,
+        expected_mode: u8,
+        expected_gen: u64,
+    ) -> Result<RecheckOutcome, ServiceError> {
+        let _guard = self.perf_lock.lock().unwrap();
+        if !self.transport.writable() {
+            return Err(ServiceError::NotWritable);
+        }
+        if self.perf_mode_gen.load(Ordering::SeqCst) != expected_gen
+            || self.last_perf_mode.load(Ordering::SeqCst) != u64::from(expected_mode)
+        {
+            return Ok(RecheckOutcome::Cancelled);
+        }
+        if let Ok((_, Some(live_perf))) = self.transport.current_modes() {
+            if live_perf != expected_mode {
+                return Ok(RecheckOutcome::Cancelled);
+            }
+        }
+        let caps = self.read_capabilities()?;
+        if !caps.power_modes.supports(expected_mode) {
+            return Err(ServiceError::Unsupported(format!(
+                "performance mode {expected_mode} is not advertised by this machine"
+            )));
+        }
+        self.apply(SUB_POWER_MODE, expected_mode)?;
+        Ok(RecheckOutcome::Reapplied(expected_mode))
     }
 
     /// Adopt externally applied modes and persist transitions without hardware writes.
@@ -698,10 +757,11 @@ impl Service {
             }
             if let Some(perf) = perf.filter(|value| perf_mode_name(*value).is_some()) {
                 let old = self.last_perf_mode.swap(u64::from(perf), Ordering::SeqCst);
-                if old != u64::from(perf)
-                    && (old != UNSET || self.baseline.lock().unwrap().perf_mode != Some(perf))
-                {
-                    self.persist();
+                if old != u64::from(perf) {
+                    self.perf_mode_gen.fetch_add(1, Ordering::SeqCst);
+                    if old != UNSET || self.baseline.lock().unwrap().perf_mode != Some(perf) {
+                        self.persist();
+                    }
                 }
             }
         }
@@ -741,6 +801,32 @@ impl Service {
         // read from; persistence is for user actions, not startup.
         self.applying.store(true, Ordering::SeqCst);
         let failures = self.replay_saved(config);
+        self.applying.store(false, Ordering::SeqCst);
+        failures
+    }
+
+    /// Re-apply the active session's configuration after system resume.
+    ///
+    /// Uses the same write ordering as startup replay while suppressing disk
+    /// writes. When `apply_on_start` is disabled, only settings explicitly
+    /// applied during this session are replayed.
+    pub fn replay_current(&self) -> Vec<String> {
+        let mut config = self.to_config();
+        if !config.apply_on_start {
+            if self.last_fan_mode.load(Ordering::SeqCst) == UNSET {
+                config.fan_mode = None;
+            }
+            if self.last_perf_mode.load(Ordering::SeqCst) == UNSET {
+                config.perf_mode = None;
+            }
+            if self.state.lock().unwrap().saved_curve.is_none() {
+                config.fan_curve = None;
+            }
+            config.charge_thresholds.clear();
+            config.keyboard = None;
+        }
+        self.applying.store(true, Ordering::SeqCst);
+        let failures = self.replay_saved(&config);
         self.applying.store(false, Ordering::SeqCst);
         failures
     }

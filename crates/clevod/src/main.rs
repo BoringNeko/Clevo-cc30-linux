@@ -220,6 +220,20 @@ async fn main() -> ExitCode {
     for failure in service.apply_saved(&cfg) {
         warn!("could not re-apply saved setting: {failure}");
     }
+    if cfg.apply_on_start && service.writable() {
+        if let Some((mode, gen)) = service.perf_mode_recheck_token() {
+            let recheck_svc = Arc::clone(&service);
+            tokio::spawn(async move {
+                let _ = clevod::resume::schedule_perf_recheck(
+                    recheck_svc,
+                    mode,
+                    gen,
+                    clevod::resume::PERF_RECHECK_DELAY,
+                )
+                .await;
+            });
+        }
+    }
 
     if !args.no_poll {
         let service = Arc::clone(&service);
@@ -251,7 +265,7 @@ async fn main() -> ExitCode {
         });
     }
 
-    let daemon = CcDaemon::new(service);
+    let daemon = CcDaemon::new(Arc::clone(&service));
     let builder = if args.session_bus {
         zbus::connection::Builder::session()
     } else {
@@ -268,13 +282,21 @@ async fn main() -> ExitCode {
         Err(err) => Err(err),
     };
 
-    let _connection = match connection {
+    let connection = match connection {
         Ok(c) => c,
         Err(err) => {
             eprintln!("error: could not take {DBUS_NAME} on the bus: {err}");
             return ExitCode::FAILURE;
         }
     };
+
+    if !args.session_bus && args.mock.is_none() && service.writable() {
+        let sleep_conn = connection.clone();
+        let sleep_svc = Arc::clone(&service);
+        tokio::spawn(async move {
+            clevod::resume::watch_login1_sleep(sleep_conn, sleep_svc).await;
+        });
+    }
 
     info!("serving {DBUS_NAME} at {DBUS_PATH}");
 

@@ -21,10 +21,13 @@ pub mod config;
 pub mod dbus;
 pub mod policy;
 pub mod power;
+pub mod resume;
 pub mod service;
 pub mod state;
 
-pub use service::{fan_mode_name, fan_mode_value, perf_mode_name, perf_mode_value, Service};
+pub use service::{
+    fan_mode_name, fan_mode_value, perf_mode_name, perf_mode_value, RecheckOutcome, Service,
+};
 
 /// The well-known D-Bus name the daemon claims.
 pub const DBUS_NAME: &str = "org.clevo.CC";
