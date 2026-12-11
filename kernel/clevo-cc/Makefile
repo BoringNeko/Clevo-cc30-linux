@@ -16,7 +16,8 @@ ifneq ($(shell grep -l 'devm_platform_profile_register' $(srctree)/include/linux
 ccflags-y += -DCLEVO_PROFILE_DEVICE_API
 endif
 
-KDIR ?= /lib/modules/$(shell uname -r)/build
+KVER ?= $(if $(KERNELRELEASE),$(KERNELRELEASE),$(shell uname -r))
+KDIR ?= /lib/modules/$(KVER)/build
 
 # Auto-detect a Clang-built kernel when LLVM is not set on the command line.
 # CONFIG_CC_IS_CLANG is present in the kernel .config shipped by most distros.
