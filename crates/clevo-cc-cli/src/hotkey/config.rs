@@ -31,6 +31,9 @@ pub struct HotkeyConfig {
     /// Configuration schema version (`1`).
     #[serde(default = "default_schema_version")]
     pub schema_version: u32,
+    /// Enable global hotkey listening in the desktop UI / watcher.
+    #[serde(default = "default_true")]
+    pub enabled: bool,
     /// Show desktop OSD notifications over `org.freedesktop.Notifications`.
     #[serde(default = "default_true")]
     pub osd: bool,
@@ -78,26 +81,39 @@ impl Default for HotkeyConfig {
     fn default() -> Self {
         Self {
             schema_version: HOTKEY_SCHEMA_VERSION,
+            enabled: true,
             osd: true,
             osd_timeout_ms: DEFAULT_OSD_TIMEOUT_MS,
             debounce_ms: DEFAULT_DEBOUNCE_MS,
             devices: Vec::new(),
+            // Mirrors Clevo Control Center 3.0 Windows Fn shortcuts using
+            // Super+Alt in place of the EC-intercepted hardware Fn key:
+            //   Fn+1 (max fan), Fn+3 (perf mode), Fn+Esc (Control Center),
+            //   Fn+* (kbd toggle), Fn++ / Fn+- (kbd brightness +/-).
             bindings: vec![
                 HotkeyBinding {
-                    key: "Super+Alt+P".into(),
-                    action: "cycle-perf".into(),
-                },
-                HotkeyBinding {
-                    key: "Super+Alt+F".into(),
+                    key: "Super+Alt+1".into(),
                     action: "toggle-fan-max".into(),
                 },
                 HotkeyBinding {
-                    key: "Super+Alt+K".into(),
+                    key: "Super+Alt+3".into(),
+                    action: "cycle-perf".into(),
+                },
+                HotkeyBinding {
+                    key: "Super+Alt+Esc".into(),
+                    action: "open-ui".into(),
+                },
+                HotkeyBinding {
+                    key: "Super+Alt+KPAsterisk".into(),
                     action: "toggle-kbd-backlight".into(),
                 },
                 HotkeyBinding {
-                    key: "Super+Alt+C".into(),
-                    action: "open-ui".into(),
+                    key: "Super+Alt+KPPlus".into(),
+                    action: "kbd-brightness-up".into(),
+                },
+                HotkeyBinding {
+                    key: "Super+Alt+KPMinus".into(),
+                    action: "kbd-brightness-down".into(),
                 },
                 HotkeyBinding {
                     key: "Super+Alt+S".into(),
@@ -182,12 +198,12 @@ pub fn validate(config: &HotkeyConfig) -> Result<Vec<CompiledBinding>, String> {
 pub fn default_template() -> String {
     r#"# Clevo Control Center hotkey configuration (WP4)
 #
-# Use with:
-#   clevo-cc --transport dbus hotkey watch --apply
-# Or trigger single actions directly from KDE/GNOME shortcuts, keyd, or kanata:
-#   clevo-cc --transport dbus hotkey trigger cycle-perf --apply --osd
+# Shared between the desktop UI ("热键" page) and `clevo-cc hotkey watch`.
+# Default chords mirror Clevo Windows Control Center 3.0 Fn shortcuts
+# (Fn+1, Fn+3, Fn+Esc, Fn+*, Fn++, Fn+-) using Super+Alt on Linux.
 
 schema_version = 1
+enabled = true
 osd = true
 osd_timeout_ms = 2000
 debounce_ms = 250
@@ -196,27 +212,37 @@ debounce_ms = 250
 # or specify exact paths ("/dev/input/event4") / name substrings ("AT Translated", "keyd").
 devices = []
 
-# Cycle through firmware-supported normal performance modes (never auto-enters Mode 4).
+# Windows Fn+1: toggle maximum fan speed and restore the previous fan mode.
 [[bindings]]
-key = "Super+Alt+P"
-action = "cycle-perf"
-
-# Toggle maximum fan speed and restore the previous fan mode on second press.
-[[bindings]]
-key = "Super+Alt+F"
+key = "Super+Alt+1"
 action = "toggle-fan-max"
 
-# Toggle keyboard RGB backlight on/off (requires an available keyboard backend).
+# Windows Fn+3: cycle firmware-supported standard performance modes (never auto-enters Mode 4).
 [[bindings]]
-key = "Super+Alt+K"
-action = "toggle-kbd-backlight"
+key = "Super+Alt+3"
+action = "cycle-perf"
 
-# Launch the Clevo Control Center desktop UI.
+# Windows Fn+Esc: show / focus the Clevo Control Center UI.
 [[bindings]]
-key = "Super+Alt+C"
+key = "Super+Alt+Esc"
 action = "open-ui"
 
-# Show a read-only OSD summary of current modes, RPM, and temperatures.
+# Windows Fn+Numpad *: toggle keyboard RGB backlight on/off.
+[[bindings]]
+key = "Super+Alt+KPAsterisk"
+action = "toggle-kbd-backlight"
+
+# Windows Fn+Numpad +: increase keyboard RGB brightness by 25%.
+[[bindings]]
+key = "Super+Alt+KPPlus"
+action = "kbd-brightness-up"
+
+# Windows Fn+Numpad -: decrease keyboard RGB brightness by 25%.
+[[bindings]]
+key = "Super+Alt+KPMinus"
+action = "kbd-brightness-down"
+
+# Linux extension: read-only OSD summary of current modes, RPM, and temperatures.
 [[bindings]]
 key = "Super+Alt+S"
 action = "show-status"

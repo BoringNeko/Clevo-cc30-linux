@@ -52,6 +52,18 @@ fn key_chord_parser_normalizes_aliases_and_rejects_invalid_specs() {
     assert_eq!(raw.code, 240);
     assert!(raw.modifiers.ctrl);
 
+    let kp = KeyChord::parse("Super+Alt+NumpadMultiply").unwrap();
+    assert_eq!(kp, KeyChord::parse("Super+Alt+KPAsterisk").unwrap());
+    assert_eq!(kp.to_string(), "Alt+Super+KPAsterisk");
+    assert_eq!(
+        KeyChord::parse("Super+Alt+NumpadAdd").unwrap().to_string(),
+        "Alt+Super+KPPlus"
+    );
+    assert_eq!(
+        KeyChord::parse("Super+Alt+Escape").unwrap().to_string(),
+        "Alt+Super+Esc"
+    );
+
     assert!(KeyChord::parse("").is_err());
     assert!(KeyChord::parse("Super+Alt").is_err());
     assert!(KeyChord::parse("Super+A+B").is_err());

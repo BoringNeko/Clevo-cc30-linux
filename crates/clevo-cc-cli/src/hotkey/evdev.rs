@@ -494,6 +494,7 @@ const NAMED_KEYS: &[(&str, u16)] = &[
     ("COMMA", 51),
     ("DOT", 52),
     ("SLASH", 53),
+    ("KPASTERISK", 55),
     ("SPACE", 57),
     ("CAPSLOCK", 58),
     ("F1", 59),
@@ -506,8 +507,34 @@ const NAMED_KEYS: &[(&str, u16)] = &[
     ("F8", 66),
     ("F9", 67),
     ("F10", 68),
+    ("KP7", 71),
+    ("KP8", 72),
+    ("KP9", 73),
+    ("KPMINUS", 74),
+    ("KP4", 75),
+    ("KP5", 76),
+    ("KP6", 77),
+    ("KPPLUS", 78),
+    ("KP1", 79),
+    ("KP2", 80),
+    ("KP3", 81),
+    ("KP0", 82),
+    ("KPDOT", 83),
     ("F11", 87),
     ("F12", 88),
+    ("KPENTER", 96),
+    ("KPSLASH", 98),
+    ("SYSRQ", 99),
+    ("HOME", 102),
+    ("UP", 103),
+    ("PAGEUP", 104),
+    ("LEFT", 105),
+    ("RIGHT", 106),
+    ("END", 107),
+    ("DOWN", 108),
+    ("PAGEDOWN", 109),
+    ("INSERT", 110),
+    ("DELETE", 111),
     ("F13", 183),
     ("F14", 184),
     ("F15", 185),
@@ -548,6 +575,27 @@ pub fn parse_key_code(upper: &str) -> Option<u16> {
     let aliased = match stripped {
         "ESCAPE" => "ESC",
         "RETURN" => "ENTER",
+        "NUMPADMULTIPLY" | "KP*" => "KPASTERISK",
+        "NUMPADADD" | "KP+" => "KPPLUS",
+        "NUMPADSUBTRACT" | "KP-" => "KPMINUS",
+        "NUMPADDIVIDE" | "KP/" => "KPSLASH",
+        "NUMPADDECIMAL" => "KPDOT",
+        "NUMPADENTER" => "KPENTER",
+        "NUMPAD0" => "KP0",
+        "NUMPAD1" => "KP1",
+        "NUMPAD2" => "KP2",
+        "NUMPAD3" => "KP3",
+        "NUMPAD4" => "KP4",
+        "NUMPAD5" => "KP5",
+        "NUMPAD6" => "KP6",
+        "NUMPAD7" => "KP7",
+        "NUMPAD8" => "KP8",
+        "NUMPAD9" => "KP9",
+        "PRINTSCREEN" => "SYSRQ",
+        "ARROWUP" => "UP",
+        "ARROWDOWN" => "DOWN",
+        "ARROWLEFT" => "LEFT",
+        "ARROWRIGHT" => "RIGHT",
         "XF86LAUNCH1" => "PROG1",
         "XF86LAUNCH2" => "PROG2",
         "XF86LAUNCH3" => "PROG3",
@@ -568,13 +616,39 @@ pub fn parse_key_code(upper: &str) -> Option<u16> {
 
 /// Format a Linux `KEY_*` numeric code back into a canonical name.
 pub fn key_name(code: u16) -> String {
-    if let Some((name, _)) = NAMED_KEYS.iter().find(|(_, c)| *c == code) {
-        if name.len() == 1 || name.starts_with('F') {
-            (*name).to_string()
-        } else {
-            format!("KEY_{name}")
+    match code {
+        1 => "Esc".into(),
+        14 => "Backspace".into(),
+        15 => "Tab".into(),
+        28 => "Enter".into(),
+        55 => "KPAsterisk".into(),
+        57 => "Space".into(),
+        74 => "KPMinus".into(),
+        78 => "KPPlus".into(),
+        83 => "KPDot".into(),
+        96 => "KPEnter".into(),
+        98 => "KPSlash".into(),
+        99 => "PrintScreen".into(),
+        102 => "Home".into(),
+        103 => "Up".into(),
+        104 => "PageUp".into(),
+        105 => "Left".into(),
+        106 => "Right".into(),
+        107 => "End".into(),
+        108 => "Down".into(),
+        109 => "PageDown".into(),
+        110 => "Insert".into(),
+        111 => "Delete".into(),
+        _ => {
+            if let Some((name, _)) = NAMED_KEYS.iter().find(|(_, c)| *c == code) {
+                if name.len() == 1 || name.starts_with('F') || name.starts_with("KP") {
+                    (*name).to_string()
+                } else {
+                    format!("KEY_{name}")
+                }
+            } else {
+                format!("KEY_{code}")
+            }
         }
-    } else {
-        format!("KEY_{code}")
     }
 }
