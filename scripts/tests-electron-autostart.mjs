@@ -14,12 +14,14 @@ async function launch({ tray = false, packaged = true, appImage, lock = true } =
   const windows = [];
   const trays = [];
   const spawns = [];
+  const signals = new EventEmitter();
+  let quitCalls = 0;
   const app = new EventEmitter();
   Object.assign(app, {
     isPackaged: packaged,
     requestSingleInstanceLock: () => lock,
     whenReady: () => Promise.resolve(),
-    quit: () => {},
+    quit: () => { quitCalls += 1; },
     commandLine: { appendSwitch: () => {} },
   });
   class Window extends EventEmitter {
@@ -53,9 +55,11 @@ async function launch({ tray = false, packaged = true, appImage, lock = true } =
     "node:fs": { existsSync: () => true },
     "node:child_process": {
       spawn: (exe, args, opts) => {
-        spawns.push({ exe, args, opts });
         const child = new EventEmitter();
         child.stdout = new EventEmitter();
+        child.killed = false;
+        child.kill = () => { child.killed = true; };
+        spawns.push({ exe, args, opts, child });
         setImmediate(() => child.stdout.emit("data", "CLEVO_CC_BACKEND 9999 token\n"));
         return child;
       },
@@ -85,6 +89,7 @@ async function launch({ tray = false, packaged = true, appImage, lock = true } =
       execPath: "/usr/lib/clevo-cc-ui-electron/clevo-cc-ui-electron",
       env: appImage ? { APPIMAGE: appImage } : {},
       resourcesPath: "/resources",
+      on: (event, fn) => signals.on(event, fn),
     },
     Buffer,
     console,
@@ -92,7 +97,7 @@ async function launch({ tray = false, packaged = true, appImage, lock = true } =
   });
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
-  return { app, windows, trays, spawns };
+  return { app, windows, trays, spawns, signals, getQuitCalls: () => quitCalls };
 }
 
 const resident = await launch({ tray: true });
@@ -123,4 +128,20 @@ const duplicate = await launch({ lock: false });
 assert.equal(duplicate.spawns.length, 0);
 assert.equal(duplicate.windows.length, 0);
 assert.equal(duplicate.trays.length, 0);
+
+// Clean shutdown: `before-quit` must never preventDefault() (which makes
+// Electron's Linux signal handler abort with SIGTRAP "Failed to shutdown."),
+// and SIGTERM must tear down the window, kill the backend, and call app.quit().
+const shuttingDown = await launch({ packaged: true });
+let prevented = false;
+shuttingDown.app.emit("before-quit", { preventDefault() { prevented = true; } });
+assert.equal(prevented, false, "before-quit must not cancel shutdown");
+assert.equal(shuttingDown.spawns[0].child.killed, true, "before-quit must stop the backend");
+
+const signalled = await launch({ packaged: true });
+signalled.signals.emit("SIGTERM");
+assert.equal(signalled.windows[0].destroyed, true, "SIGTERM must destroy the open window");
+assert.equal(signalled.spawns[0].child.killed, true, "SIGTERM must stop the backend");
+assert.equal(signalled.getQuitCalls(), 1, "SIGTERM must request app.quit()");
+
 console.log("Electron autostart, tray startup, reopen and launcher checks passed");

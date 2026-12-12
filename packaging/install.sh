@@ -92,18 +92,42 @@ fi
 #
 # `cp` cannot overwrite a binary that is currently executing: the write fails
 # with ETXTBSY ("text file busy"), and the install aborts partway through the
-# tree. Close the app instead of leaving a half-installed UI. `pkill` matches the
-# launcher name we install; the Electron backend child and its zygotes share the
-# path prefix and exit with the main process. Best effort: no process is fine.
+# tree. Close the app instead of leaving a half-installed UI.
+#
+# For Electron/Chromium, never send SIGTERM directly to `--type=` helper
+# processes (zygote, gpu-process, network utility, renderer) or auxiliary
+# binaries (`chrome_crashpad_handler`, `resources/clevo-cc-ui`): killing the
+# zygote/GPU while the main browser process is still tearing down causes
+# Chromium to retry launching the GPU process 9 times and abort with
+# `FATAL: GPU process isn't usable. Goodbye.` (SIGTRAP coredump). Signal only
+# the main browser process(es) via `$signal_pattern` (filtering out `--type=`)
+# and then wait for the whole tree matching `$pattern` to exit cleanly.
 stop_running_ui() {
-    local pattern="$1" label="$2"
+    local pattern="$1" label="$2" signal_pattern="${3:-$1}"
     if ! pgrep -f "$pattern" >/dev/null 2>&1; then
         return 0
     fi
     log "stopping the running $label so it can be replaced"
-    pkill -f "$pattern" 2>/dev/null || true
-    # Give it a moment to release the binaries before the copy.
-    for _ in 1 2 3 4 5 6 7 8 9 10; do
+
+    local -a main_pids=()
+    local line pid cmd
+    while IFS= read -r line; do
+        pid="${line%% *}"
+        cmd="${line#* }"
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        [[ "$pid" -eq "$$" ]] && continue
+        [[ "$cmd" == *"--type="* ]] && continue
+        main_pids+=("$pid")
+    done < <(pgrep -fa "$signal_pattern" 2>/dev/null || true)
+
+    if (( ${#main_pids[@]} > 0 )); then
+        kill -TERM "${main_pids[@]}" 2>/dev/null || true
+    else
+        pkill -f "$pattern" 2>/dev/null || true
+    fi
+
+    # Give the main process time to tear down renderer, GPU, zygote and backend.
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25; do
         pgrep -f "$pattern" >/dev/null 2>&1 || return 0
         sleep 0.2
     done
@@ -574,9 +598,13 @@ install_electron_ui() {
     fi
     log "installing the Electron desktop UI"
     if (( ! DRY_RUN )); then
-        # A running Electron app holds its own executable open; without this the
-        # copy dies with ETXTBSY and leaves a partly-updated tree.
-        stop_running_ui "clevo-cc-ui-electron" "Electron UI"
+        # A running Electron app holds its own executable open; signal only the
+        # main browser process (never --type= zygote/GPU children) and wait for
+        # the whole installed tree (including crashpad and backend) to exit.
+        stop_running_ui \
+            "${PREFIX}/lib/clevo-cc-ui-electron/" \
+            "Electron UI" \
+            "${PREFIX}/lib/clevo-cc-ui-electron/clevo-cc-ui-electron( |$)"
     fi
     # The unpacked app tree goes under lib/; a tiny launcher in bin/ starts it.
     run install -d "${DESTDIR}${PREFIX}/lib/clevo-cc-ui-electron"

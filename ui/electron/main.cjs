@@ -471,13 +471,39 @@ if (!gotSingleInstanceLock) {
     if (quitting) app.quit();
   });
 
-  let backendStopping = false;
-  app.on("before-quit", (event) => {
+  function stopBackend() {
+    if (backend && !backend.killed) {
+      try {
+        backend.kill();
+      } catch {
+        /* already exited */
+      }
+    }
+  }
+
+  // Never call `event.preventDefault()` in `before-quit`: Electron's Linux
+  // signal handler treats a cancelled quit during SIGTERM/logout as a fatal
+  // shutdown failure (`electron_browser_main_parts.cc: Failed to shutdown.`)
+  // and aborts with SIGTRAP. `backend.kill()` is synchronous, so shutdown can
+  // proceed in one pass without interrupting Chromium's child teardown.
+  app.on("before-quit", () => {
     quitting = true;
-    if (!backend || backend.killed || backendStopping) return;
-    event.preventDefault();
-    backendStopping = true;
-    if (backend && !backend.killed) backend.kill();
-    app.quit();
+    stopBackend();
   });
+  app.on("will-quit", () => {
+    quitting = true;
+    stopBackend();
+  });
+
+  if (typeof process.on === "function") {
+    const handleSignal = () => {
+      if (quitting) return;
+      quitting = true;
+      destroyWindow();
+      stopBackend();
+      app.quit();
+    };
+    process.on("SIGTERM", handleSignal);
+    process.on("SIGINT", handleSignal);
+  }
 }
