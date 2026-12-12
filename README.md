@@ -7,7 +7,7 @@
 该项目为 [clevo-v250rnd-linux](https://github.com/BoringNeko/clevo-v250rnd-linux) 的重新逆向实现并添加 UI 界面
 
 > 已在 COLORFUL P15 23 / CachyOS / Fedora 44 验证通过。
-> 其他机型请先按 [`docs/hardware-notes.md`](docs/hardware-notes.md) 核对 DSDT。
+> 其他机型请先按 [`docs/porting-checklist.md`](docs/porting-checklist.md)（参考 [`docs/hardware-notes.md`](docs/hardware-notes.md)）只读核对 DSDT。
 > 并且不保证其余蓝天公模可用。
 
 ## UI 预览
@@ -153,6 +153,7 @@ UI 的「电源与电池」页左侧显示外接电源与桌面模式，右侧�
 | [`docs/power.md`](docs/power.md) | 电池状态、充电阈值和桌面电源模式 |
 | [`docs/mode4.md`](docs/mode4.md) | EC Mode 4（`0x42` / `Boost`）与 H2RAM 状态回读 |
 | [`docs/support-matrix.md`](docs/support-matrix.md) | 支持矩阵与发行版适配 |
+| [`docs/porting-checklist.md`](docs/porting-checklist.md) | 新机型 DSDT 校对指南与兼容性提报模板 |
 | [`docs/desktop-ui.md`](docs/desktop-ui.md) | 桌面 UI 页面、设置与托盘使用说明 |
 | [`docs/autostart.md`](docs/autostart.md) | UI 登录自启动与仅驻留托盘 |
 | [`docs/electron.md`](docs/electron.md) | Electron 壳：架构、构建与安装 |

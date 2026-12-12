@@ -218,6 +218,7 @@ lighting animation loop.
 If `_DSM` returns `0x80000002` the probe still loads but reads return
 `-EOPNOTSUPP`; check `dmesg`.
 
-## Install via DKMS (later slice)
+## Install via DKMS
 
-`dkms.conf` is provided; packaging is not wired up yet.
+DKMS packaging is configured in `dkms.conf` and installed via
+`packaging/install.sh` (see `../../docs/install.md`).

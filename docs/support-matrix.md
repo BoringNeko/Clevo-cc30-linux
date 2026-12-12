@@ -24,9 +24,11 @@
 | **B · 应当可用** | 依赖都是通用的，理论上可用，未真机验证（其他 Arch/Debian/Fedora 等） |
 | **C · 需移植** | 不同机型/模具的 `_DSM` 协议不同，需重新按 DSDT 校对 |
 
-**机型**：目前唯一 A 级机型是 **COLORFUL P15 23**（Clevo 模具，INSYDE BIOS）。
-其他同代 Clevo 机型大概率可用，但命令号/曲线偏移/能力位必须以本机 DSDT 为准
-（见 `hardware-notes.md`）。
+**机型**：目前唯一 A 级机型是 **COLORFUL P15 23**（Clevo `V25xRNx` 模具，INSYDE BIOS `1.07.04COLO2` / `1.07.09COLO1`）。
+其他同代 Clevo 机型大概率可用，但命令号/曲线偏移/能力位必须以本机 DSDT 为准——运行
+`clevo-cc --transport driver doctor` 可通过 `dmi.support_tier` 查看当前机型的支持等级提示，
+未知机型请按 [porting-checklist.md](porting-checklist.md) 逐步只读核对并提交兼容性报告
+（底层偏移参考见 [hardware-notes.md](hardware-notes.md)）。
 
 ### 2.1 功能验证状态（COLORFUL P15 23）
 
@@ -206,7 +208,4 @@ Electron 壳自带 Chromium，**不依赖 webkit2gtk**，因此更适合 WebKitG
 - [x] **Fedora/openSUSE**：`packaging/rpm/clevo-cc-linux.spec`（`packaging/build-packages.sh rpm`）。
 - [x] **udev 规则**：`packaging/udev/99-clevo-cc.rules`（`clevo-cc` 组，可选）。
 - [x] **文档**：`docs/install.md`（安装/升级/卸载/排障）。
-
-尚未做（二期）：
-
-- [ ] 其他机型（C 级）的 DSDT 校对流程文档化。
+- [x] **其他机型（C 级）DSDT 校对流程**：[porting-checklist.md](porting-checklist.md)（配合 `scripts/verify-acpi.sh` 与 `doctor` 的 `dmi.support_tier` 提示）。

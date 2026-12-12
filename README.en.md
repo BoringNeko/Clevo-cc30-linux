@@ -10,8 +10,9 @@ This project is a re-reverse-engineered implementation of
 UI added.
 
 > Verified on COLORFUL P15 23 / CachyOS / Fedora 44.
-> Check your DSDT against [`docs/hardware-notes.md`](docs/hardware-notes.md) for
-> other models.
+> For other models, follow [`docs/porting-checklist.md`](docs/porting-checklist.md)
+> (with [`docs/hardware-notes.md`](docs/hardware-notes.md) as reference) to verify
+> your DSDT read-only first.
 > Other Clevo barebones are not guaranteed to work.
 
 ## UI Preview
@@ -183,6 +184,7 @@ optional unsupported features are skipped. The default mock backend stays offlin
 | [`docs/power.md`](docs/power.md) | Battery controls, desktop profiles and hardware acceptance (Chinese) |
 | [`docs/mode4.md`](docs/mode4.md) | EC Mode 4 (`0x42` / `Boost`) and H2RAM readback (Chinese) |
 | [`docs/support-matrix.md`](docs/support-matrix.md) | Support matrix and distribution notes |
+| [`docs/porting-checklist.md`](docs/porting-checklist.md) | New-model DSDT porting checklist and report template (Chinese) |
 | [`docs/desktop-ui.md`](docs/desktop-ui.md) | Desktop UI pages, settings and tray guide (Chinese) |
 | [`docs/autostart.md`](docs/autostart.md) | Tray-only UI login autostart |
 | [`docs/electron.md`](docs/electron.md) | Electron shell: architecture, build, install |
