@@ -45,7 +45,7 @@
 | 风扇模式（auto/quiet/max/maxq/customize） | ✅ 已验证 | 转速随之变化，可逆 |
 | 性能模式（0–3） | ✅ 已验证 | 四种模式均被固件接受 |
 | EC Mode 4（`mode4` / `0x42` / Boost）与 H2RAM 状态回读 | ✅ 全链路真机验收通过 | BIOS `1.07.09COLO1`（`7.3.8-arch1-1`，230 W 电源）已验收：`ec_perf_reg` 探针与冷启动回退（消除 `platform_profile` 冷启动报错）、250 W 双烤绕过 `_Q6C` 180 W 降功、与自定义风扇曲线独立共存、D-Bus/CLI/`doctor`、UI `Boost` / 托盘 `增强` 及 KDE「高性能」退出回 `0x84`、冷重启自恢复与 `PrepareForSleep` 休眠唤醒重放 + 15 s 延迟 H2RAM 复检确认 `mode=66`。[详见 mode4.md](mode4.md) |
-| 显卡模式（MUX） | ✅ D-Bus 双向切换与通用探测已验证 | BIOS `1.07.04COLO2`（支持位图 `0x06`）双向重启切换已验证；BIOS `1.07.09COLO1`（`7.3.7-arch1-1`）已通过通用 `PK04` `0x08`/`0x15` 协议探测（`mux_status` 读回 `3 6 0`）与 `mux_mode` 机型表放行验收。其他未验证蓝天机型探测通过后默认暴露只读 `mux_status`，传 `force_mux=1` 解锁写入。[真机记录](hardware-notes.md#18-graphics-mux) |
+| 显卡模式（MUX） | ✅ 全链路真机验收通过 | BIOS `1.07.04COLO2`（支持位图 `0x06`）双向重启切换已验证；BIOS `1.07.09COLO1`（`7.3.7-arch1-1` / `7.3.8-arch1-1`）已通过通用 `PK04` `0x08`/`0x15` 协议探测（`mux_status` 读回 `3 6 0`）、`mux_mode` 机型表放行、混合模式 DP 外接输出直连 dGPU（`card1-DP-1` on `0x10de`、`card2-eDP-2` on `0x8086`）以及拔除外接屏后 NVIDIA Runtime D3 `suspended` 验收；CLI `mux status/set`、PolicyKit 审计、`mux_pending` 开机核验与 `doctor` 均已接入。其他未验证蓝天机型探测通过后默认暴露只读 `mux_status`，传 `force_mux=1` 解锁写入。[真机记录](hardware-notes.md#18-graphics-mux) |
 | PolicyKit 授权（含拒绝路径） | ✅ 已验证 | 无代理时正确拒绝，不误放行 |
 | **跨重启持久化**（风扇/性能模式 + 曲线） | ✅ 已验证 | 关机重启后 daemon 重放，EC 从出厂值被改写为保存值；`perf_mode` 同样恢复 |
 | **出厂曲线快照** | ✅ 已验证 | 冷启动捕获值与本机原始出厂值逐点一致（含 gpu2 的 0,1%/0,2%）；热重启正确判为"未知"不误捕获 |

@@ -1331,8 +1331,11 @@ each reboot and checked PCI device enumeration and the DRM eDP connectors after 
 | Hybrid → discrete | `yyy 3 6 2` | `yyy 2 6 0` | NVIDIA RTX 4060 `0000:01:00.0` | NVIDIA `0x10de` |
 
 In hybrid mode, a separate OpenGL check used Intel by default and NVIDIA with
-`prime-run glxinfo -B`. External display routing and NVIDIA Runtime D3 in
-hybrid mode still need hardware verification.
+`prime-run glxinfo -B`. On 2026-12-13 (`7.3.8-arch1-1`, BIOS `1.07.09COLO1`),
+external DP output in hybrid mode was verified live:
+- `card2-eDP-2` (internal panel): `connected` on Intel `0000:00:02.0` (`0x8086`).
+- `card1-DP-1` (external DP): `connected` directly on NVIDIA `0000:01:00.0` (`0x10de`), confirming the external DP output is hardwired to the dGPU and usable in hybrid mode.
+- With the external DP monitor attached, `/sys/bus/pci/devices/0000:01:00.0/power/control` was `auto` and `runtime_status` stayed `active` (expected while the dGPU drives an active external display). After unplugging the external DP monitor and letting the dGPU idle, `runtime_status` transitioned to `suspended`, confirming NVIDIA Runtime D3 works in hybrid mode.
 
 On Arch Linux with kernel `7.3.7-arch1-1` and BIOS `1.07.09COLO1` (2026-12-12),
 the generic probe path was also verified live: `clevo-cc` matched `PNP0C09` EC
