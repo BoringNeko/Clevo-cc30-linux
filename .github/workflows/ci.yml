@@ -37,11 +37,12 @@ jobs:
       - name: Tests (no hardware required; private D-Bus session)
         run: dbus-run-session -- cargo test --workspace
 
-      - name: Kernel protocol and platform-profile helper tests
+      - name: Kernel protocol, probe, charge, and platform-profile helper tests
         run: |
           bash scripts/tests-kernel-gcmd.sh
           bash scripts/tests-kernel-profile.sh
           bash scripts/tests-kernel-charge.sh
+          bash scripts/tests-kernel-probe.sh
 
   ui:
     name: Tauri UI
@@ -97,6 +98,21 @@ jobs:
         working-directory: ui/src-tauri
         run: dbus-run-session -- cargo test
 
+      - name: Electron shell syntax and offline tests
+        run: |
+          node --check ui/electron/main.cjs
+          node --check ui/electron/preload.cjs
+          node scripts/tests-electron-preload.mjs
+          node scripts/tests-electron-autostart.mjs
+          bash scripts/tests-electron-bridge.sh
+          node scripts/tests-ui-autostart.mjs
+
+      - name: Headless UI backend tests and build (Electron)
+        working-directory: ui/src-tauri
+        run: |
+          dbus-run-session -- cargo test --no-default-features
+          cargo build --no-default-features
+
   packaging:
     name: Packaging
     runs-on: ubuntu-latest
@@ -108,6 +124,14 @@ jobs:
           bash -n packaging/install.sh
           bash -n packaging/uninstall.sh
           bash -n packaging/build-packages.sh
+          bash -n scripts/smoke-hardware.sh
+
+      - name: Installer offline regression tests
+        run: |
+          bash scripts/tests-install-restart.sh
+          bash scripts/tests-install-driver-reload.sh
+          bash scripts/tests-install-dkms-upgrade.sh
+          bash scripts/tests-install-ui-replace.sh
 
       - name: Installer / uninstaller dry-run
         run: |
@@ -132,4 +156,4 @@ jobs:
       - name: ShellCheck
         run: |
           sudo apt-get install -y shellcheck
-          shellcheck packaging/install.sh packaging/uninstall.sh packaging/build-packages.sh
+          shellcheck packaging/install.sh packaging/uninstall.sh packaging/build-packages.sh scripts/smoke-hardware.sh

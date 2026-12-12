@@ -27,6 +27,7 @@ SERVE_RS="$ROOT/ui/src-tauri/src/serve.rs"
 fail=0
 pass() { printf '  ok   %s\n' "$1"; }
 warn() { printf '  warn %s\n' "$1"; }
+skip() { printf '  skip %s\n' "$1"; }
 bad()  { printf '  FAIL %s\n' "$1" >&2; fail=1; }
 
 for f in "$MAIN_JS" "$PRELOAD_JS" "$SERVE_RS"; do
