@@ -122,6 +122,11 @@ dkms install -m clevo-cc -v %{version} >/dev/null 2>&1 || :
 /usr/src/clevo-cc-%{version}
 
 %changelog
+* Sat Dec 12 2026 BoringNeko <noreply@github.com> - 0.2.5-1
+- Add EC Mode 4 (Boost) performance mode, H2RAM readback, and resume replay
+- Generalize fan_periods and graphics MUX probing across BIOS versions
+- Fix DKMS KERNELRELEASE handling and cold-boot platform_profile reads
+
 * Thu Nov 26 2026 BoringNeko <noreply@github.com> - 0.2.4-1
 - Add GPU mode switching between discrete and hybrid modes on the overview page
 
