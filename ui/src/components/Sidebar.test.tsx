@@ -23,7 +23,7 @@ function setup() {
 
 describe("Sidebar", () => {
   it("offers an RGB page alongside overview and fans", () => {
-    expect(NAV.map((item) => item.id)).toEqual(["overview", "fans", "rgb", "power", "hotkeys"]);
+    expect(NAV.map((item) => item.id)).toEqual(["overview", "fans", "hotkeys", "rgb", "power"]);
   });
 
   it("renders a navigable hotkeys entry", async () => {

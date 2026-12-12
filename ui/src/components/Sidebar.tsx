@@ -15,9 +15,9 @@ import { glassSx, type Appearance } from "../theme";
 export const NAV = [
   { id: "overview", label: "概览", Icon: DashboardIcon },
   { id: "fans", label: "风扇", Icon: AirIcon },
+  { id: "hotkeys", label: "热键", Icon: KeyboardCommandKeyIcon },
   { id: "rgb", label: "RGB 灯效", Icon: WbIncandescentIcon },
   { id: "power", label: "电源与电池", Icon: BatteryChargingFullIcon },
-  { id: "hotkeys", label: "热键", Icon: KeyboardCommandKeyIcon },
 ] as const;
 
 interface SidebarProps {

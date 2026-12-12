@@ -45,7 +45,7 @@ describe("HotkeysPage", () => {
     mocks.getHotkeys.mockResolvedValue(makeSnapshot());
   });
 
-  it("renders Windows-aligned bindings and lets users record a physical key chord in-place", async () => {
+  it("renders clean hotkey bindings without verbose status clutter and records chords in-place", async () => {
     const user = userEvent.setup();
     const updated = makeSnapshot({
       bindings: [
@@ -59,8 +59,14 @@ describe("HotkeysPage", () => {
     render(<HotkeysPage palette={FALLBACK_PALETTE} />);
 
     expect(await screen.findByText("切换最大风扇")).toBeTruthy();
-    expect(screen.getByText("Windows: Fn + 1")).toBeTruthy();
-    expect(screen.getByText("Windows: Fn + 3")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "恢复默认" })).toBeTruthy();
+    expect(screen.getByText("快捷键映射")).toBeTruthy();
+    expect(screen.queryByText(/Windows: Fn/)).toBeNull();
+    expect(screen.queryByText(/监听中/)).toBeNull();
+    expect(screen.queryByText(/已监听设备/)).toBeNull();
+    expect(screen.queryByText(/最近触发/)).toBeNull();
+    expect(screen.queryByText(/配置文件/)).toBeNull();
+    expect(screen.queryByText(/恢复 Windows 默认/)).toBeNull();
 
     const recordBtn = screen.getByRole("button", { name: "录制 切换最大风扇 快捷键" });
     await user.click(recordBtn);
@@ -91,8 +97,7 @@ describe("HotkeysPage", () => {
     );
 
     render(<HotkeysPage palette={FALLBACK_PALETTE} />);
-    expect(await screen.findByText(/待授予输入设备读权限/)).toBeTruthy();
-    expect(screen.getByText(/usermod -aG input/)).toBeTruthy();
+    expect(await screen.findByText(/usermod -aG input/)).toBeTruthy();
   });
 
   it("triggers a hotkey action when clicking the test button", async () => {

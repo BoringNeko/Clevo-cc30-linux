@@ -189,7 +189,7 @@ export function SettingsDialog({
           </Box>
           <Divider sx={{ borderColor: "divider" }} />
 
-          <Box sx={{ flex: 1, overflowY: "auto", p: 2.5 }}>
+          <Box sx={{ flex: 1, overflowY: "auto", overflowX: "hidden", p: 2.5 }}>
             <Box
               key={active}
               sx={{

@@ -373,9 +373,33 @@ export default function App() {
             )}
 
             {active === "power" ? (
-              <PowerPage onModeChanged={() => void refresh()} />
+              <Box
+                key="power"
+                sx={{
+                  animation: enterAnimation(appearance.animationSpeed, appearance.animationsEnabled),
+                  willChange: "transform",
+                  display: "flex",
+                  flexDirection: "column",
+                  flex: 1,
+                  minHeight: 0,
+                }}
+              >
+                <PowerPage onModeChanged={() => void refresh()} />
+              </Box>
             ) : active === "hotkeys" ? (
-              <HotkeysPage palette={accentPalette} onHardwareChanged={() => void refresh()} />
+              <Box
+                key="hotkeys"
+                sx={{
+                  animation: enterAnimation(appearance.animationSpeed, appearance.animationsEnabled),
+                  willChange: "transform",
+                  display: "flex",
+                  flexDirection: "column",
+                  flex: 1,
+                  minHeight: 0,
+                }}
+              >
+                <HotkeysPage palette={accentPalette} onHardwareChanged={() => void refresh()} />
+              </Box>
             ) : active === "rgb" ? (
               <Box
                 key="rgb"

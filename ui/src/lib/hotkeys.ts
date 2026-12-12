@@ -3,7 +3,6 @@ export interface HotkeyActionMeta {
   id: string;
   label: string;
   description: string;
-  windowsHint?: string;
   writesHardware: boolean;
 }
 
@@ -13,49 +12,42 @@ export const HOTKEY_ACTIONS: readonly HotkeyActionMeta[] = [
     id: "toggle-fan-max",
     label: "切换最大风扇",
     description: "在全速与上次风扇模式间一键切换",
-    windowsHint: "Windows: Fn + 1",
     writesHardware: true,
   },
   {
     id: "cycle-perf",
     label: "循环性能模式",
     description: "在固件支持的标准模式间循环（永不自动切入增强）",
-    windowsHint: "Windows: Fn + 3",
     writesHardware: true,
   },
   {
     id: "open-ui",
     label: "打开控制中心",
     description: "唤起或聚焦控制中心主窗口（托盘常驻时可用）",
-    windowsHint: "Windows: Fn + Esc",
     writesHardware: false,
   },
   {
     id: "toggle-kbd-backlight",
     label: "开关键盘背光",
     description: "切换 RGB 键盘背光开关状态",
-    windowsHint: "Windows: Fn + 小键盘 *",
     writesHardware: true,
   },
   {
     id: "kbd-brightness-up",
     label: "提高键盘亮度",
     description: "每次增加 25% 键盘背光亮度",
-    windowsHint: "Windows: Fn + 小键盘 +",
     writesHardware: true,
   },
   {
     id: "kbd-brightness-down",
     label: "降低键盘亮度",
     description: "每次降低 25% 键盘背光亮度",
-    windowsHint: "Windows: Fn + 小键盘 -",
     writesHardware: true,
   },
   {
     id: "show-status",
     label: "显示状态速览",
     description: "只读弹出当前性能/风扇模式与转速温度 OSD",
-    windowsHint: "OSD 速览",
     writesHardware: false,
   },
   {
@@ -78,7 +70,7 @@ export const HOTKEY_ACTIONS: readonly HotkeyActionMeta[] = [
   },
   {
     id: "set-perf:entertainment",
-    label: "切到娱乐 / 均衡模式",
+    label: "切到娱乐模式",
     description: "直接设置性能模式为娱乐",
     writesHardware: true,
   },

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
-import Chip from "@mui/material/Chip";
 import Divider from "@mui/material/Divider";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import IconButton from "@mui/material/IconButton";
@@ -186,7 +185,7 @@ export function HotkeysPage({ palette, onHardwareChanged }: HotkeysPageProps) {
     try {
       const updated = await resetHotkeys();
       setSnapshot(updated);
-      setNotice("已恢复 Windows 原厂对照默认键位");
+      setNotice("已恢复默认键位");
     } catch (cause) {
       setError(String(cause));
     } finally {
@@ -274,31 +273,6 @@ export function HotkeysPage({ palette, onHardwareChanged }: HotkeysPageProps) {
 
           {snapshot && (
             <>
-              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, flexWrap: "wrap" }}>
-                <Chip
-                  size="small"
-                  color={snapshot.listener_active ? "success" : snapshot.enabled ? "warning" : "default"}
-                  variant="outlined"
-                  label={
-                    !snapshot.enabled
-                      ? "全局热键已暂停"
-                      : snapshot.listener_active
-                        ? `监听中 · ${snapshot.readable_devices.length} 个输入设备`
-                        : "待授予输入设备读权限"
-                  }
-                />
-                <Button
-                  size="small"
-                  variant="outlined"
-                  startIcon={<RestartAltIcon />}
-                  disabled={busy}
-                  onClick={() => void handleReset()}
-                  sx={{ fontSize: "0.75rem" }}
-                >
-                  恢复 Windows 默认
-                </Button>
-              </Box>
-
               <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
                 <FormControlLabel
                   control={
@@ -328,6 +302,19 @@ export function HotkeysPage({ palette, onHardwareChanged }: HotkeysPageProps) {
                 />
               </Box>
 
+              <Box sx={{ display: "flex", alignItems: "center", justifyContent: "flex-start" }}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  startIcon={<RestartAltIcon />}
+                  disabled={busy}
+                  onClick={() => void handleReset()}
+                  sx={{ fontSize: "0.75rem" }}
+                >
+                  恢复默认
+                </Button>
+              </Box>
+
               {snapshot.permission_hint && (
                 <Alert
                   severity="warning"
@@ -343,41 +330,6 @@ export function HotkeysPage({ palette, onHardwareChanged }: HotkeysPageProps) {
                   {snapshot.permission_hint}
                 </Alert>
               )}
-
-              {snapshot.readable_devices.length > 0 && (
-                <Box sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
-                  <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>
-                    已监听设备（只读、不抢占输入）：
-                  </Typography>
-                  <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.75 }}>
-                    {snapshot.readable_devices.slice(0, 6).map((dev) => (
-                      <Chip
-                        key={dev.path}
-                        size="small"
-                        variant="outlined"
-                        label={dev.name}
-                        sx={{ fontSize: "0.7rem", maxWidth: "100%" }}
-                      />
-                    ))}
-                  </Box>
-                </Box>
-              )}
-
-              <Divider sx={{ borderColor: "divider" }} />
-
-              <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
-                <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>
-                  配置文件：<code>{snapshot.config_path}</code>
-                </Typography>
-                {snapshot.last_event && (
-                  <Typography sx={{ fontSize: "0.75rem", color: "text.primary" }}>
-                    最近触发：{snapshot.last_event}
-                  </Typography>
-                )}
-                <Typography sx={{ fontSize: "0.75rem", color: "text.disabled", lineHeight: 1.55 }}>
-                  默认键位同步蓝天 Windows Control Center 3.0 原厂布局（以 Super+Alt 对应硬件 Fn：1 满速风扇、3 性能模式、Esc 唤起控制中心、小键盘 */+/- 控制键盘背光）。所有写入经 clevod 与 PolicyKit 授权，性能循环不会自动进入 Mode 4。
-                </Typography>
-              </Box>
             </>
           )}
         </GlassCard>
@@ -396,10 +348,7 @@ export function HotkeysPage({ palette, onHardwareChanged }: HotkeysPageProps) {
 
       {/* Right column: interactive key recorder list + add new binding */}
       <GlassCard sx={{ gap: 1.5, minHeight: 0, display: "flex", flexDirection: "column" }}>
-        <CardHeader
-          icon={<KeyboardCommandKeyIcon sx={{ fontSize: 18 }} />}
-          title="快捷键映射（点击按键框即可录制实体组合键）"
-        />
+        <CardHeader icon={<KeyboardCommandKeyIcon sx={{ fontSize: 18 }} />} title="快捷键映射" />
 
         <Box sx={{ flex: 1, minHeight: 0, overflowY: "auto", display: "flex", flexDirection: "column", gap: 1, pr: 0.5 }}>
           {snapshot?.bindings.map((binding, index) => {
@@ -422,18 +371,9 @@ export function HotkeysPage({ palette, onHardwareChanged }: HotkeysPageProps) {
                 }}
               >
                 <Box sx={{ minWidth: 0, flex: 1 }}>
-                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-                    <Typography sx={{ fontSize: "0.875rem", fontWeight: 600, color: "text.primary" }}>
-                      {meta.label}
-                    </Typography>
-                    {meta.windowsHint && (
-                      <Chip
-                        size="small"
-                        label={meta.windowsHint}
-                        sx={{ height: 20, fontSize: "0.68rem", color: "text.secondary" }}
-                      />
-                    )}
-                  </Box>
+                  <Typography sx={{ fontSize: "0.875rem", fontWeight: 600, color: "text.primary" }}>
+                    {meta.label}
+                  </Typography>
                   <Typography sx={{ fontSize: "0.75rem", color: "text.secondary" }}>
                     {meta.description}
                   </Typography>
@@ -484,7 +424,7 @@ export function HotkeysPage({ palette, onHardwareChanged }: HotkeysPageProps) {
           })}
           {snapshot && snapshot.bindings.length === 0 && (
             <Typography variant="body2" color="text.secondary" sx={{ py: 3, textAlign: "center" }}>
-              当前没有热键绑定，可在下方添加或点击左侧「恢复 Windows 默认」。
+              当前没有热键绑定，可在下方添加或点击左侧「恢复默认」。
             </Typography>
           )}
         </Box>

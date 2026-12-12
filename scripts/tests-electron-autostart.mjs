@@ -104,6 +104,11 @@ const resident = await launch({ tray: true });
 assert.equal(resident.windows.length, 0, "tray startup must not create a window");
 assert.equal(resident.trays.length, 1);
 assert.equal(resident.spawns.length, 1);
+assert.deepEqual(
+  Array.from(resident.trays[0].menu[0].submenu, (item) => item.label),
+  ["・ 节能", "・ 静音", "・ 娱乐", "▶ 性能", "・ 增强"],
+  "tray performance submenu must match expected display order",
+);
 resident.app.emit("second-instance", {}, ["electron", "--tray"]);
 assert.equal(resident.windows.length, 0, "another autostart must not open a window");
 resident.trays[0].menu.find((item) => item.label === "打开控制中心").click();

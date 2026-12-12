@@ -35,10 +35,10 @@ pub const MAIN_WINDOW: &str = "main";
 
 /// Performance modes, in display order: `(label, daemon name, value)`.
 const PERF_MODES: [(&str, &str, u8); 5] = [
-    ("静音", "quiet", 0),
     ("节能", "pwrsaving", 1),
-    ("性能", "performance", 2),
+    ("静音", "quiet", 0),
     ("娱乐", "entertainment", 3),
+    ("性能", "performance", 2),
     ("增强", "mode4", 0x42),
 ];
 
@@ -336,8 +336,10 @@ mod tests {
             labels.iter().filter(|l| marked(l)).count(),
             PERF_MODES.len()
         );
-        assert!(labels[0].contains("静音"));
-        assert!(labels[2].contains("性能"));
+        assert!(labels[0].contains("节能"));
+        assert!(labels[1].contains("静音"));
+        assert!(labels[2].contains("娱乐"));
+        assert!(labels[3].contains("性能"));
         assert!(labels[4].contains("增强"));
     }
 

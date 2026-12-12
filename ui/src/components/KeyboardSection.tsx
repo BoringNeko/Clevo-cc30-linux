@@ -45,11 +45,13 @@ import { hexToRgbTuple } from "../lib/color";
 export function KeyboardSection({ open }: { open: boolean }) {
   const { state, error, busy, run } = useKeyboard(open);
   const [color, setColor] = useState<string | null>(null);
+  const [draftBrightness, setDraftBrightness] = useState<number | null>(null);
   const writable = keyboardWritable(state);
   const disabled = !writable || busy;
   const singleZone = state ? isSingleZone(state) : true;
   const modes = keyboardSupportedModes(state);
   const keys: KeyboardKeys = normaliseKeys(state?.keys);
+  const displayBrightness = draftBrightness ?? state?.brightness ?? 0;
   // The last colour the hardware shows, used until the user picks another one.
   const colorsOnKeyboard = (() => {
     for (const row of keys) {
@@ -108,18 +110,34 @@ export function KeyboardSection({ open }: { open: boolean }) {
       </SettingsRow>
 
       <SettingsRow title="亮度" description="百分比，0 = 关闭，100 = 最亮">
-        <Slider
-          value={state.brightness}
-          min={0}
-          max={KEYBOARD_BRIGHTNESS_MAX}
-          step={1}
-          disabled={disabled}
-          onChangeCommitted={(_, value) =>
-            void run(() => setKeyboardBrightness(value as number).then(() => undefined))
-          }
-          aria-label="键盘亮度"
-          sx={{ width: 150 }}
-        />
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, width: 200 }}>
+          <Slider
+            value={displayBrightness}
+            min={0}
+            max={KEYBOARD_BRIGHTNESS_MAX}
+            step={1}
+            disabled={disabled}
+            onChange={(_, value) => setDraftBrightness(value as number)}
+            onChangeCommitted={(_, value) => {
+              const next = value as number;
+              setDraftBrightness(null);
+              void run(() => setKeyboardBrightness(next).then(() => undefined));
+            }}
+            aria-label="键盘亮度"
+            sx={{ "& .MuiSlider-thumb": { width: 14, height: 14, borderRadius: 0.75 } }}
+          />
+          <Typography
+            sx={{
+              fontSize: "0.75rem",
+              width: 40,
+              textAlign: "right",
+              color: "text.secondary",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {displayBrightness}%
+          </Typography>
+        </Box>
       </SettingsRow>
 
       <SettingsRow

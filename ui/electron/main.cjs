@@ -237,10 +237,10 @@ ipcMain.handle("clevo:quit", () => {
 // active mode is marked with the same `▶` / `・` prefixes.
 
 const PERF_MODES = [
-  { label: "静音", name: "quiet", value: 0 },
   { label: "节能", name: "pwrsaving", value: 1 },
-  { label: "性能", name: "performance", value: 2 },
+  { label: "静音", name: "quiet", value: 0 },
   { label: "娱乐", name: "entertainment", value: 3 },
+  { label: "性能", name: "performance", value: 2 },
   { label: "增强", name: "mode4", value: 0x42 },
 ];
 const ACTIVE_MARK = "▶ ";
