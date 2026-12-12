@@ -49,6 +49,11 @@ clevo\-cc \-\-transport dbus fan set\-curve \-\-cpu "40,20 60,40 80,70 100,100" 
 clevo\-cc \-\-transport dbus power status \-\-json
 clevo\-cc \-\-transport dbus power set\-thresholds BAT0 \-\-start 40 \-\-end 80 \-\-enabled true
 clevo\-cc \-\-transport dbus power set\-thresholds BAT0 \-\-start 40 \-\-end 80 \-\-enabled true \-\-apply
+clevo\-cc \-\-transport dbus mux status
+clevo\-cc \-\-transport dbus mux set hybrid \-\-apply
+clevo\-cc config validate
+clevo\-cc config export \-\-output backup.toml
+clevo\-cc config import backup.toml \-\-apply
 .fi
 .SH DIAGNOSTICS
 .B doctor
@@ -72,11 +77,12 @@ Doctor exits 1 if any check fails, or 0 when only passes, warnings and skips rem
 The acpi-call backend sends read-only queries through /proc/acpi/call;
 this writes query requests to the interface but never sends settings commands.
 .PP
-Doctor checks standard charging nodes and legacy platform-profile paths. Their
-absence does not rule out native FlexiCharger or a modern platform-profile
-provider. Use
+Doctor checks standard charging nodes, native FlexiCharger (including ACPI
+battery binding), modern /sys/class/platform-profile providers (preferring
+clevo-cc) with legacy ACPI fallback, graphics MUX (mux_status, mux_mode and
+persisted mux_pending reconciliation), and daemon D-Bus mux/power status. Use
 .B \-\-transport dbus power status \-\-json
-to inspect the daemon's detected backend; doctor does not test charging writes.
+for the complete power snapshot; doctor never performs hardware writes.
 .SH POWER
 .B power status
 reads Linux battery and platform-profile interfaces, including native

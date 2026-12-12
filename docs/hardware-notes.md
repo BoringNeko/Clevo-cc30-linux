@@ -290,9 +290,15 @@ bitmask, **not** a direct enum. `SetWMI(121,1,mode)` writes one bit per mode;
 
 - `_STA` returns `0x0F` only if `(PSF0 & 0x80) != 0` and `OSYS >= 0x07DC`.
 - Performance mode sub `0x19` requires `PSF4 & 0x04`.
-- AppSettings EC pages `0..7` remain unsupported on the Linux hardware
-  transports. Capability discovery bypasses them and reads GCMD
-  `122/96/16/60/82`; it does not fabricate an AppSettings page.
+- **AppSettings (`IOCTL 0x32240C`, `page 0..7`) is not a firmware/EC channel**:
+  Ghidra decompilation of `AcpiBridge.sys` (`FUN_140006a4c` at `0x140006a4c`)
+  confirms that `0x32240C` opens the driver's Windows Parameters registry key
+  (`0x20019` `KEY_READ` / `0x20006` `KEY_WRITE`) and reads/writes a 4096-byte
+  (`0x1000`) `REG_BINARY` value named `AppSettings` cached in driver memory —
+  it never calls ACPI or touches the EC. On Linux, `/etc/clevo-cc/clevod.toml`
+  provides the persistence store and GCMD `122/96/16/60/82` provides direct
+  hardware capability discovery without fabricating a synthetic AppSettings
+  page.
 
 ### 9.1 GCMD capability fallback
 
@@ -463,9 +469,11 @@ Still open:
 
 - [x] `121/25` value semantics beyond `< 4` (`APPM = {2,3,1,0}`, `ECPM = {3,2,0,1,2}`) —
       resolved against DSDT and verified on live hardware (§8, §19).
-- [ ] The AppSettings channel (`0x32240C`) — no equivalent `_DSM` accessor
-      found in the DSDT yet; needed for `page 0..7` persistence and capability
-      probing.
+- [x] The AppSettings channel (`0x32240C`) — resolved from `AcpiBridge.sys`
+      (`FUN_140006a4c`): it is strictly a 4096-byte Windows Registry
+      `REG_BINARY` value (`L"AppSettings"`), not an ACPI/EC interface. Linux
+      persistence lives in `/etc/clevo-cc/clevod.toml` and hardware capability
+      probing uses GCMD `122/96/16/60/82` (§9).
 - [x] TurboFan / EC Mode 4 (`121/25` bit 6 = `0x40`, value `0x42` = 66) and DTT
       (bit 7 = `0x80`, kept `0` on Linux) — verified on `1.07.09COLO1` and
       exposed as explicit opt-in `mode4` (§19, `docs/mode4.md`).
@@ -1136,12 +1144,13 @@ feature report：
 枚举 `RGB15Color`；但 `lsusb` 中没有 `048d:8910`，内置键盘由 i8042 提供，现有
 `hidraw` 设备也没有 ITE 829x 控制器。因此本机不是前述 USB HID 路线。
 
-原厂 `RGBKB` 的持久化颜色、模式、亮度仍位于 `AppSettings page 2`，Windows
-通过 `InsydeDCHU.dll` 导出的 `ReadAppSettings` / `WriteAppSettings`，底层调用
-`DeviceIoControl(0x32240C)`。本机 DSDT 的 `SCMD(0x67)`（十进制 103）还包含
-实时 RGB15 写入分支，支持 `0xF0/0xF1/0xF2 + BGR` 路径；但本机 `kb_type=6`
-只有一个物理 RGB 通道，实际只有 `0xF0` 生效，`0xF1/0xF2` 不对应可独立控制的
-灯区。`0xF40000xx` 对应亮度/关闭；原厂状态开启值为
+原厂 `RGBKB` 的持久化颜色、模式、亮度位于 `AppSettings page 2`（由
+`AcpiBridge.sys` `FUN_140006a4c` 经 `IOCTL 0x32240C` 保存在 Windows 驱动注册表
+4096 字节 `REG_BINARY` 值 `AppSettings` 中，并非 EC/ACPI 持久存储；Linux 侧等价
+持久化由 `/etc/clevo-cc/clevod.toml` 与启动/唤醒重放完成）。本机 DSDT 的
+`SCMD(0x67)`（十进制 103）包含实时 RGB15 写入分支，支持 `0xF0/0xF1/0xF2 + BGR`
+路径；但本机 `kb_type=6` 只有一个物理 RGB 通道，实际只有 `0xF0` 生效，`0xF1/0xF2`
+不对应可独立控制的灯区。`0xF40000xx` 对应亮度/关闭；原厂状态开启值为
 `0xE0071007`，关闭值为 `0xE0000007`。内核驱动现通过命名的 `keyboard_rgb`
 sysfs 节点暴露单区操作；它不暴露任意 `_DSM` 整数写入。
 `RGBKB.SetMode()` 的 `kb_type=6/22` 分支还给出一整套原生灯效字：`random`
@@ -1278,15 +1287,37 @@ firmware offers `discrete` (2) and `hybrid` (3). The bit for `integrated`
 | `requested_mode` | Last target submitted during the current driver binding. `0` means unknown. |
 
 `SetMuxMode(s)` submits a mode name after PolicyKit checks
-`org.clevo.CC.set-mux-mode`. The following command requests hybrid mode.
+`org.clevo.CC.set-mux-mode`, records an audit entry (`target = clevod::audit`,
+including caller `uid`/`pid`, `from_mode`, and `target_mode`), and persists
+`mux_pending` in `/etc/clevo-cc/clevod.toml` (schema 8). On the next boot,
+`clevod` compares `mux_status.current_mode` against `mux_pending`: if the target
+applied, `mux_pending` is cleared; if the firmware booted into another mode, a
+startup audit warning and `doctor`'s `driver.mux_pending` check report it.
+
+Use the CLI (recommended, dry-run by default) or `busctl` directly:
 
 ```bash
-busctl --system --allow-interactive-authorization=yes call \
-    org.clevo.CC /org/clevo/CC org.clevo.CC SetMuxMode s hybrid
+clevo-cc --transport dbus mux status
+clevo-cc --transport dbus mux set hybrid --apply
+clevo-cc --transport dbus mux set discrete --apply
 ```
 
-The firmware applies the target on reboot. Use `discrete` for discrete mode.
-To replace a pending change before reboot, submit the current boot mode.
+The firmware applies the target on reboot. To cancel a pending change before
+reboot, submit the current boot mode (this also clears `mux_pending`).
+
+### Recovery if a graphics switch causes a blank screen
+
+1. **Switch to a Linux TTY (`Ctrl+Alt+F3`) or connect over SSH**, then submit
+   `hybrid` through the daemon (or directly as root if `clevod` is stopped) and
+   reboot:
+   ```bash
+   clevo-cc --transport dbus mux set hybrid --apply && sudo reboot
+   # Fallback without clevod (requires root):
+   echo 3 | sudo tee /sys/devices/platform/CLV0001:00/mux_mode && sudo reboot
+   ```
+2. **Firmware fallback (no OS boot required)**: enter InsydeH2O BIOS Setup (`F2`)
+   and switch `Graphics Switch` / `MSHybrid` back to hybrid (or load Setup
+   Defaults), then save and reboot.
 
 ### Hardware verification
 

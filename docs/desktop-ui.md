@@ -48,8 +48,11 @@ clevo-cc-ui-electron   # Electron
   GPU 占用率圆环相同的主题副色，并显示时钟图标。换壁纸或调整主题色时，两处颜色同步更新。
 - PolicyKit 授权并成功提交后，卡片显示待重启目标，弹窗提示重启后生效。弹窗与设置共用
   滑动动画，跟随动画开关和速度。关闭弹窗后可自行安排重启。
-- 如需在重启前撤回，重新选择本次开机的模式。提交后恢复主色和勾号，待重启提示消失。
-  重启后打开应用，卡片会读取实际启动模式。[D-Bus 接口与真机记录](hardware-notes.md#18-graphics-mux)
+- 如需在重启前撤回，重新选择本次开机的模式。提交后恢复主色和勾号，待重启提示消失，
+  同时清除持久化记录 `mux_pending`。重启后 `clevod` 会自动核验实际启动模式并记录审计日志；
+  也可通过命令行查看或切换（例如独显模式遇到黑屏时切至 TTY `Ctrl+Alt+F3` 恢复混合模式）：
+  `clevo-cc --transport dbus mux status` / `clevo-cc --transport dbus mux set hybrid --apply`。
+  [D-Bus 接口、审计与恢复流程](hardware-notes.md#18-graphics-mux)
 
 ## 风扇转速与 ACPI 中断
 
