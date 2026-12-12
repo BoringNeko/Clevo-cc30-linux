@@ -98,6 +98,12 @@ jobs:
         working-directory: ui/src-tauri
         run: dbus-run-session -- cargo test
 
+      - name: Headless UI backend tests and build (Electron)
+        working-directory: ui/src-tauri
+        run: |
+          dbus-run-session -- cargo test --no-default-features
+          cargo build --no-default-features
+
       - name: Electron shell syntax and offline tests
         run: |
           node --check ui/electron/main.cjs
@@ -106,12 +112,6 @@ jobs:
           node scripts/tests-electron-autostart.mjs
           bash scripts/tests-electron-bridge.sh
           node scripts/tests-ui-autostart.mjs
-
-      - name: Headless UI backend tests and build (Electron)
-        working-directory: ui/src-tauri
-        run: |
-          dbus-run-session -- cargo test --no-default-features
-          cargo build --no-default-features
 
   packaging:
     name: Packaging
