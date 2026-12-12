@@ -68,7 +68,69 @@ fn optional_interfaces_are_skipped_and_rgb15_does_not_require_ite() {
     assert_eq!(check(&report, "power.flexicharger").status, Status::Skip);
     assert_eq!(check(&report, "driver.ec_perf_reg").status, Status::Skip);
     assert_eq!(check(&report, "driver.mux_status").status, Status::Skip);
+    assert_eq!(check(&report, "dmi.support_tier").status, Status::Warn);
     assert_eq!(check(&report, "config.schema").status, Status::Skip);
+}
+
+#[test]
+fn doctor_classifies_dmi_support_tiers() {
+    // Verified Tier A chassis.
+    let verified = Fixture::new();
+    verified.put("/sys/class/dmi/id/sys_vendor", "COLORFUL\n");
+    verified.put("/sys/class/dmi/id/product_name", "P15 23\n");
+    verified.put("/sys/class/dmi/id/board_name", "P15 23\n");
+    verified.put("/sys/class/dmi/id/bios_version", "1.07.09COLO1\n");
+    let mut report = Report::new("Dbus");
+    verified
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let tier = check(&report, "dmi.support_tier");
+    assert_eq!(tier.status, Status::Pass);
+    assert!(tier.detail.contains("tier=A (verified)"));
+    assert!(tier.detail.contains("COLORFUL P15 23"));
+    assert!(tier.detail.contains("bios=1.07.09COLO1"));
+    assert!(tier.suggestion.is_none());
+
+    // Unverified Clevo chassis -> Tier C warning with porting checklist guidance.
+    let unknown = Fixture::new();
+    unknown.put("/sys/class/dmi/id/sys_vendor", "HASEE\n");
+    unknown.put("/sys/class/dmi/id/product_name", "Z8-DA7NP\n");
+    unknown.put("/sys/class/dmi/id/board_name", "NP5x_NP7x_PNP\n");
+    unknown.put("/sys/class/dmi/id/bios_version", "1.07.02THS1\n");
+    let mut report = Report::new("Dbus");
+    unknown
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let tier = check(&report, "dmi.support_tier");
+    assert_eq!(tier.status, Status::Warn);
+    assert!(tier.detail.contains("tier=C (unverified model)"));
+    assert!(tier.detail.contains("sys_vendor=HASEE"));
+    assert!(tier.detail.contains("bios=1.07.02THS1"));
+    assert!(tier.suggestion.as_deref().is_some_and(
+        |s| s.contains("docs/porting-checklist.md") && s.contains("scripts/verify-acpi.sh")
+    ));
+
+    // Incomplete DMI -> Tier C warning rather than false Tier A match.
+    let partial = Fixture::new();
+    partial.put("/sys/class/dmi/id/sys_vendor", "COLORFUL\n");
+    partial.put("/sys/class/dmi/id/product_name", "P15 23\n");
+    let mut report = Report::new("Dbus");
+    partial
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let tier = check(&report, "dmi.support_tier");
+    assert_eq!(tier.status, Status::Warn);
+    assert!(tier.detail.contains("tier=C (incomplete DMI)"));
+
+    // Missing DMI -> unknown warning.
+    let missing = Fixture::new();
+    let mut report = Report::new("Dbus");
+    missing
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let tier = check(&report, "dmi.support_tier");
+    assert_eq!(tier.status, Status::Warn);
+    assert!(tier.detail.contains("tier=unknown"));
 }
 
 #[test]

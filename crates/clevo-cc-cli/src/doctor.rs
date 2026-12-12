@@ -463,6 +463,28 @@ fn format_daemon_power(power: &clevod::power::PowerSnapshot) -> String {
     }
 }
 
+struct VerifiedModel {
+    name: &'static str,
+    sys_vendor: &'static str,
+    product_name: &'static str,
+    board_name: &'static str,
+    verified_bios: &'static str,
+    features: &'static str,
+}
+
+/// Models whose ACPI CLV0001 / `_DSM` offsets and write paths have been
+/// hardware-verified (Tier A in `docs/support-matrix.md`).
+/// Keep DMI match fields aligned with `clevo_cc_mux_write_dmi` in
+/// `kernel/clevo-cc/clevo-cc.c`.
+const VERIFIED_TIER_A_MODELS: &[VerifiedModel] = &[VerifiedModel {
+    name: "COLORFUL P15 23 (Clevo V25xRNx)",
+    sys_vendor: "COLORFUL",
+    product_name: "P15 23",
+    board_name: "P15 23",
+    verified_bios: "1.07.04COLO2, 1.07.09COLO1",
+    features: "fan/curve, perf/mode4, RGB15, FlexiCharger, platform_profile, MUX",
+}];
+
 struct System {
     root: PathBuf,
     choice: TransportChoice,
@@ -568,15 +590,7 @@ impl System {
             return;
         }
         self.kernel(report);
-        for field in ["sys_vendor", "product_name", "board_name"] {
-            self.read(
-                report,
-                &format!("dmi.{field}"),
-                &format!("/sys/class/dmi/id/{field}"),
-                Status::Warn,
-                "DMI is unavailable; use firmware/ACPI information to identify the machine.",
-            );
-        }
+        self.dmi(report);
         let required = if self.choice == TransportChoice::Driver {
             Status::Fail
         } else {
@@ -682,6 +696,92 @@ impl System {
         self.power(report);
         let parsed_config = self.installation(config, report);
         self.mux_pending(mux_status, parsed_config.as_ref(), report);
+    }
+
+    fn dmi(&self, report: &mut Report) {
+        let vendor = self.read(
+            report,
+            "dmi.sys_vendor",
+            "/sys/class/dmi/id/sys_vendor",
+            Status::Warn,
+            "DMI is unavailable; use firmware/ACPI information to identify the machine.",
+        );
+        let product = self.read(
+            report,
+            "dmi.product_name",
+            "/sys/class/dmi/id/product_name",
+            Status::Warn,
+            "DMI is unavailable; use firmware/ACPI information to identify the machine.",
+        );
+        let board = self.read(
+            report,
+            "dmi.board_name",
+            "/sys/class/dmi/id/board_name",
+            Status::Warn,
+            "DMI is unavailable; use firmware/ACPI information to identify the machine.",
+        );
+        let bios = fs::read_to_string(self.path("/sys/class/dmi/id/bios_version"))
+            .ok()
+            .map(|text| text.trim().to_string())
+            .filter(|text| !text.is_empty());
+
+        match (vendor.as_deref(), product.as_deref(), board.as_deref()) {
+            (None, None, None) => report.add(
+                "dmi.support_tier",
+                Status::Warn,
+                "tier=unknown (DMI identity unavailable; cannot match against verified model matrix)",
+                "Run scripts/verify-acpi.sh and follow docs/porting-checklist.md before enabling hardware writes.",
+            ),
+            (Some(v), Some(p), Some(b)) => {
+                if let Some(model) = VERIFIED_TIER_A_MODELS.iter().find(|m| {
+                    m.sys_vendor == v && m.product_name == p && m.board_name == b
+                }) {
+                    let bios_part = match bios.as_deref() {
+                        Some(ver) => format!("; bios={ver} (verified BIOS: {})", model.verified_bios),
+                        None => format!(" (verified BIOS: {})", model.verified_bios),
+                    };
+                    report.add(
+                        "dmi.support_tier",
+                        Status::Pass,
+                        format!(
+                            "tier=A (verified): {}{bios_part}; verified features: {}",
+                            model.name, model.features
+                        ),
+                        "",
+                    );
+                } else {
+                    let bios_part = bios
+                        .as_deref()
+                        .map(|ver| format!(", bios={ver}"))
+                        .unwrap_or_default();
+                    report.add(
+                        "dmi.support_tier",
+                        Status::Warn,
+                        format!(
+                            "tier=C (unverified model): sys_vendor={v}, product_name={p}, board_name={b}{bios_part}; protocol offsets are not verified for this chassis"
+                        ),
+                        "Follow docs/porting-checklist.md (starting with scripts/verify-acpi.sh) to verify CLV0001/_DSM offsets and submit a compatibility report. See docs/support-matrix.md.",
+                    );
+                }
+            }
+            (v, p, b) => {
+                let bios_part = bios
+                    .as_deref()
+                    .map(|ver| format!(", bios={ver}"))
+                    .unwrap_or_default();
+                report.add(
+                    "dmi.support_tier",
+                    Status::Warn,
+                    format!(
+                        "tier=C (incomplete DMI): sys_vendor={}, product_name={}, board_name={}{bios_part}",
+                        v.unwrap_or("<missing>"),
+                        p.unwrap_or("<missing>"),
+                        b.unwrap_or("<missing>"),
+                    ),
+                    "Follow docs/porting-checklist.md (starting with scripts/verify-acpi.sh) to verify CLV0001/_DSM offsets and submit a compatibility report. See docs/support-matrix.md.",
+                );
+            }
+        }
     }
 
     fn ec_perf_reg(&self, report: &mut Report) {

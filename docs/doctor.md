@@ -35,7 +35,7 @@ clevo-cc --transport dbus --dbus-session doctor
 ## 检查内容
 
 - 内核版本、`CONFIG_ACPI` 和匹配的内核头文件。
-- DMI 厂商、产品与主板名称；CLV0001 的 `_STA` 状态。
+- DMI 厂商、产品、主板名称与支持等级（`dmi.support_tier`：命中 A 级已验证机型标出 `tier=A` 与验证 BIOS，未知或不完整 DMI 报 `Warn` 并指引查看 [porting-checklist.md](porting-checklist.md)）；CLV0001 的 `_STA` 状态。
 - 模块、平台驱动绑定、模式属性、EC H2RAM 状态寄存器（`ec_perf_reg`）、显卡模式（`mux_status` / `mux_mode`）和 hwmon 风扇输入。
 - acpi_call 接口；直接访问时读取风扇状态、曲线和 AppSettings/GCMD 能力。
 - RGB15 sysfs 与 ITE `048d:8910` hidraw 设备，读取探测信息而不打开 HID 控制器。
