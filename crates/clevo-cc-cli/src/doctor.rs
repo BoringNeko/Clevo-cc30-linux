@@ -696,6 +696,7 @@ impl System {
         self.power(report);
         let parsed_config = self.installation(config, report);
         self.mux_pending(mux_status, parsed_config.as_ref(), report);
+        self.hotkeys(report);
     }
 
     fn dmi(&self, report: &mut Report) {
@@ -1532,5 +1533,152 @@ impl System {
                 None
             }
         }
+    }
+
+    fn hotkeys(&self, report: &mut Report) {
+        let config_path = if self.root == Path::new("/") {
+            let user_path = crate::hotkey::config::default_path();
+            if user_path.exists() {
+                user_path
+            } else {
+                PathBuf::from("/etc/clevo-cc/hotkeys.toml")
+            }
+        } else {
+            self.path("/etc/clevo-cc/hotkeys.toml")
+        };
+
+        match fs::read_to_string(&config_path) {
+            Ok(text) => match crate::hotkey::config::parse(&text) {
+                Ok(cfg) => report.add(
+                    "hotkey.config",
+                    Status::Pass,
+                    format!(
+                        "{}: valid (schema v{}, {} bindings, osd={}, debounce={}ms)",
+                        config_path.display(),
+                        cfg.schema_version,
+                        cfg.bindings.len(),
+                        cfg.osd,
+                        cfg.debounce_ms
+                    ),
+                    "",
+                ),
+                Err(error) => report.add(
+                    "hotkey.config",
+                    Status::Fail,
+                    format!("{}: {error}", config_path.display()),
+                    "Fix hotkeys.toml or regenerate a starter config with `clevo-cc hotkey init-config`.",
+                ),
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => report.add(
+                "hotkey.config",
+                Status::Skip,
+                format!(
+                    "{}: absent (optional; `hotkey watch` uses built-in defaults or desktop/keyd shortcuts can call `hotkey trigger`)",
+                    config_path.display()
+                ),
+                "",
+            ),
+            Err(error) => report.add(
+                "hotkey.config",
+                Status::Warn,
+                format!("{}: unreadable ({error})", config_path.display()),
+                "Check file permissions on hotkeys.toml.",
+            ),
+        }
+
+        match crate::hotkey::evdev::discover_keyboard_devices(&self.root) {
+            Ok(devices) if devices.is_empty() => report.add(
+                "hotkey.evdev",
+                Status::Skip,
+                "no candidate keyboard/hotkey evdev devices reported by /proc/bus/input/devices",
+                "",
+            ),
+            Ok(devices) => {
+                let mut readable = Vec::new();
+                for dev in &devices {
+                    if can_read_without_open(&dev.event_path) {
+                        readable.push(format!("{} ({})", dev.event_path.display(), dev.name));
+                    }
+                }
+                if !readable.is_empty() {
+                    report.add(
+                        "hotkey.evdev",
+                        Status::Pass,
+                        format!(
+                            "{}/{} keyboard/hotkey evdev devices readable: {}",
+                            readable.len(),
+                            devices.len(),
+                            readable.join(", ")
+                        ),
+                        "",
+                    );
+                } else {
+                    report.add(
+                        "hotkey.evdev",
+                        Status::Skip,
+                        format!(
+                            "{} keyboard/hotkey evdev devices found, none readable by current user (optional)",
+                            devices.len()
+                        ),
+                        "For `clevo-cc hotkey watch`, add your user to the `input` group and re-login; or bind KDE/GNOME/keyd/kanata shortcuts directly to `clevo-cc --transport dbus hotkey trigger ...` without `input` group access.",
+                    );
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => report.add(
+                "hotkey.evdev",
+                Status::Skip,
+                "/proc/bus/input/devices absent",
+                "",
+            ),
+            Err(error) => report.add(
+                "hotkey.evdev",
+                Status::Warn,
+                format!("/proc/bus/input/devices: {error}"),
+                "Check procfs permissions.",
+            ),
+        }
+
+        if self.root != Path::new("/") {
+            report.add(
+                "hotkey.osd",
+                Status::Skip,
+                "isolated test fixture: session notification daemon not probed",
+                "",
+            );
+            return;
+        }
+        match crate::osd::probe_notification_daemon() {
+            Ok(Some(owner)) => report.add(
+                "hotkey.osd",
+                Status::Pass,
+                format!("org.freedesktop.Notifications active (owner={owner})"),
+                "",
+            ),
+            Ok(None) => report.add(
+                "hotkey.osd",
+                Status::Skip,
+                "org.freedesktop.Notifications has no active owner; OSD gracefully falls back to logs",
+                "",
+            ),
+            Err(reason) => report.add(
+                "hotkey.osd",
+                Status::Skip,
+                format!("session bus unavailable ({reason}); OSD gracefully falls back to logs"),
+                "",
+            ),
+        }
+    }
+}
+
+fn can_read_without_open(path: &Path) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        use rustix::fs::{accessat, Access, AtFlags, CWD};
+        accessat(CWD, path, Access::READ_OK, AtFlags::EACCESS).is_ok()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = path;
+        false
     }
 }

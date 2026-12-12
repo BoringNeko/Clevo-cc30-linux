@@ -84,6 +84,28 @@ pub struct DbusStatus {
     pub curve_writable: bool,
 }
 
+/// Keyboard RGB capability and cached state returned by `GetKeyboard`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct DbusKeyboardState {
+    /// Whether a supported keyboard RGB backend is active.
+    pub available: bool,
+    /// Whether the backend accepts writes.
+    pub writable: bool,
+    /// Firmware-reported `kb_type`, if known.
+    pub firmware_kb_type: Option<u8>,
+    /// Backend name (`"acpi-rgb15"`, `"ite-hid"`, `"mock"`, or `"none"`).
+    pub backend: String,
+    /// Human-readable unavailability reason, if any.
+    pub reason: Option<String>,
+    /// Active lighting mode (`"off"`, `"static"`, etc.).
+    pub mode: String,
+    /// Supported mode names advertised by the active backend.
+    #[serde(default)]
+    pub modes: Vec<String>,
+    /// Brightness percentage (`0..=100`).
+    pub brightness: u8,
+}
+
 /// Blocking client over `org.clevo.CC`.
 pub struct DbusClient {
     connection: zbus::blocking::Connection,
@@ -361,6 +383,36 @@ impl DbusClient {
     /// Keyboard type reported by firmware (`255` means unknown).
     pub fn keyboard_firmware_type(&self) -> Result<u8, DbusError> {
         self.prop("KeyboardFirmwareType")
+    }
+
+    /// Read structured keyboard capability and cached state.
+    pub fn keyboard(&self) -> Result<DbusKeyboardState, DbusError> {
+        let json: String = self
+            .proxy(DBUS_INTERFACE)?
+            .call_method("GetKeyboard", &())
+            .map_err(|error| classify(&error))?
+            .body()
+            .deserialize()
+            .map_err(|error| DbusError::Decode(error.to_string()))?;
+        serde_json::from_str(&json).map_err(|error| DbusError::Decode(error.to_string()))
+    }
+
+    /// Set the keyboard lighting mode through the authorized daemon.
+    pub fn set_keyboard_mode(&self, mode: &str) -> Result<(), DbusError> {
+        self.proxy(DBUS_INTERFACE)?
+            .call_method("SetKeyboardMode", &(mode,))
+            .map_err(|error| classify(&error))?;
+        Ok(())
+    }
+
+    /// Set the keyboard brightness percentage (`0..=100`) through the authorized daemon.
+    pub fn set_keyboard_brightness(&self, percent: u8) -> Result<u8, DbusError> {
+        self.proxy(DBUS_INTERFACE)?
+            .call_method("SetKeyboardBrightness", &(percent,))
+            .map_err(|error| classify(&error))?
+            .body()
+            .deserialize()
+            .map_err(|error| DbusError::Decode(error.to_string()))
     }
 }
 

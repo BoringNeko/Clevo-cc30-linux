@@ -35,6 +35,19 @@ fn main() -> ExitCode {
         };
     }
 
+    // Local hotkey utilities (list, devices, init-config, validate, notify) need no clevod bus.
+    if let Commands::Hotkey(hotkey) = &cli.command {
+        let stdout = std::io::stdout();
+        match clevo_cc_cli::hotkey::run_local(hotkey, &mut stdout.lock()) {
+            Ok(true) => return ExitCode::SUCCESS,
+            Ok(false) => {}
+            Err(err) => {
+                eprintln!("error: {err}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+
     let result = if cli.transport == TransportChoice::Dbus {
         run_dbus(&cli)
     } else {
@@ -74,6 +87,9 @@ fn run(
         Commands::Power(power) => commands::run_power(transport, power, out),
         Commands::Mux(mux) => commands::run_mux(transport, mux, out),
         Commands::Config(config) => commands::run_config(config, out),
+        Commands::Hotkey(_) => Err(clevo_cc_cli::CliError::Invalid(
+            "hotkey trigger/watch requires --transport dbus so hardware writes stay authorized through clevod".into(),
+        )),
     }
 }
 

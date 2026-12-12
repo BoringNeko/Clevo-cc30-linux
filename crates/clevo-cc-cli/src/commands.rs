@@ -582,6 +582,7 @@ pub fn run_dbus(
         }
         crate::Commands::Mux(mux) => run_mux_dbus(client, mux, out),
         crate::Commands::Config(config) => run_config(config, out),
+        crate::Commands::Hotkey(hotkey) => crate::hotkey::run_dbus(client, hotkey, out),
     }
 }
 

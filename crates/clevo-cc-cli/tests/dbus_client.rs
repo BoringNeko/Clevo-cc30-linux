@@ -9,9 +9,10 @@
 use std::sync::Arc;
 
 use clevo_cc_cli::{
-    commands, CliError, Commands, FanCommand, MuxCommand, PowerCommand, ProfileCommand,
+    commands, CliError, Commands, FanCommand, HotkeyCommand, MuxCommand, PowerCommand,
+    ProfileCommand,
 };
-use clevo_transport::MockTransport;
+use clevo_transport::{MockKeyboard, MockTransport};
 use clevod::dbus::CcDaemon;
 use clevod::policy::AllowAll;
 use clevod::Service;
@@ -621,4 +622,219 @@ fn power_reads_validates_and_applies_only_explicit_charge_changes() {
         }
         assert_eq!(std::fs::read_to_string(&control).unwrap(), original);
     }
+}
+
+#[derive(Default)]
+struct RecordedNotification {
+    replaces_id: u32,
+    summary: String,
+    body: String,
+    transient: bool,
+    sync_key: String,
+}
+
+struct MockNotifications {
+    next_id: std::sync::atomic::AtomicU32,
+    calls: Arc<std::sync::Mutex<Vec<RecordedNotification>>>,
+}
+
+#[zbus::interface(name = "org.freedesktop.Notifications")]
+impl MockNotifications {
+    #[allow(clippy::too_many_arguments)]
+    fn notify(
+        &self,
+        _app_name: String,
+        replaces_id: u32,
+        _app_icon: String,
+        summary: String,
+        body: String,
+        _actions: Vec<String>,
+        hints: std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+        _expire_timeout: i32,
+    ) -> u32 {
+        let transient = hints
+            .get("transient")
+            .and_then(|v| bool::try_from(v).ok())
+            .unwrap_or(false);
+        let sync_key = hints
+            .get("x-canonical-private-synchronous")
+            .and_then(|v| String::try_from(v.clone()).ok())
+            .unwrap_or_default();
+        self.calls.lock().unwrap().push(RecordedNotification {
+            replaces_id,
+            summary,
+            body,
+            transient,
+            sync_key,
+        });
+        if replaces_id != 0 {
+            replaces_id
+        } else {
+            self.next_id
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        }
+    }
+}
+
+#[test]
+fn hotkey_triggers_daemon_actions_and_osd_notifications_with_graceful_fallback() {
+    if no_session_bus() {
+        return;
+    }
+
+    let mock = MockTransport::from_fixture_str(FIXTURE).expect("fixture");
+    let service = Service::new(Box::new(mock)).with_keyboard(Some(Box::new(MockKeyboard::new())));
+    let client = host_service("org.clevo.CC.cli.hotkey", service);
+
+    // Dry-run does not modify daemon perf_mode.
+    let (res, out) = run(
+        &client,
+        &Commands::Hotkey(HotkeyCommand::Trigger {
+            action: "cycle-perf".into(),
+            apply: false,
+            osd: false,
+            osd_timeout_ms: 1500,
+        }),
+    );
+    res.unwrap();
+    assert!(out.contains("dry-run"));
+    assert_eq!(client.status().unwrap().perf_mode, 255);
+
+    // Apply cycles to first supported mode (`quiet` = 0).
+    let (res, out) = run(
+        &client,
+        &Commands::Hotkey(HotkeyCommand::Trigger {
+            action: "cycle-perf".into(),
+            apply: true,
+            osd: false,
+            osd_timeout_ms: 1500,
+        }),
+    );
+    res.unwrap();
+    assert!(out.contains("quiet"));
+    assert_eq!(client.status().unwrap().perf_mode, 0);
+
+    let (res, out) = run(
+        &client,
+        &Commands::Hotkey(HotkeyCommand::Trigger {
+            action: "toggle-fan-max".into(),
+            apply: true,
+            osd: false,
+            osd_timeout_ms: 1500,
+        }),
+    );
+    res.unwrap();
+    assert!(out.contains("max"));
+    assert_eq!(client.status().unwrap().fan_mode, 1);
+
+    // Keyboard toggle through daemon D-Bus: MockKeyboard starts in `static`, so
+    // first toggle turns it `off` and second toggle restores `static`.
+    let (res, out) = run(
+        &client,
+        &Commands::Hotkey(HotkeyCommand::Trigger {
+            action: "toggle-kbd-backlight".into(),
+            apply: true,
+            osd: false,
+            osd_timeout_ms: 1500,
+        }),
+    );
+    res.unwrap();
+    assert!(out.contains("keyboard backlight: off"));
+    assert_eq!(client.keyboard().unwrap().mode, "off");
+
+    let (res, out) = run(
+        &client,
+        &Commands::Hotkey(HotkeyCommand::Trigger {
+            action: "toggle-kbd-backlight".into(),
+            apply: true,
+            osd: false,
+            osd_timeout_ms: 1500,
+        }),
+    );
+    res.unwrap();
+    assert!(out.contains("keyboard backlight: on"));
+    assert_eq!(client.keyboard().unwrap().mode, "static");
+
+    // Read-only show-status succeeds without --apply.
+    let (res, out) = run(
+        &client,
+        &Commands::Hotkey(HotkeyCommand::Trigger {
+            action: "show-status".into(),
+            apply: false,
+            osd: false,
+            osd_timeout_ms: 1500,
+        }),
+    );
+    res.unwrap();
+    assert!(out.contains("perf=quiet"));
+
+    // Host a mock XDG Notifications daemon on the private session bus.
+    let calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let calls_server = Arc::clone(&calls);
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    let (ready_tx, ready_rx) = std::sync::mpsc::channel();
+    let bus_name = "org.clevo.CC.test.Notifications";
+    std::thread::spawn(move || {
+        runtime.block_on(async move {
+            let _conn = zbus::connection::Builder::session()
+                .unwrap()
+                .name(bus_name)
+                .unwrap()
+                .serve_at(
+                    clevo_cc_cli::osd::NOTIFICATIONS_PATH,
+                    MockNotifications {
+                        next_id: std::sync::atomic::AtomicU32::new(42),
+                        calls: calls_server,
+                    },
+                )
+                .unwrap()
+                .build()
+                .await
+                .unwrap();
+            ready_tx.send(()).unwrap();
+            std::future::pending::<()>().await;
+        });
+    });
+    ready_rx.recv().unwrap();
+
+    // First OSD delivery gets id=42; second replaces id=42 in place.
+    let mut osd = clevo_cc_cli::osd::OsdClient::with_destination(bus_name);
+    let first = osd.notify(&clevo_cc_cli::osd::OsdMessage::new(
+        "Performance Mode",
+        "Quiet",
+        "preferences-system-power",
+    ));
+    assert_eq!(first, clevo_cc_cli::osd::OsdOutcome::Delivered { id: 42 });
+    let second = osd.notify(&clevo_cc_cli::osd::OsdMessage::new(
+        "Performance Mode",
+        "Performance",
+        "preferences-system-power",
+    ));
+    assert_eq!(second, clevo_cc_cli::osd::OsdOutcome::Delivered { id: 42 });
+
+    let recorded = calls.lock().unwrap();
+    assert_eq!(recorded.len(), 2);
+    assert_eq!(recorded[0].replaces_id, 0);
+    assert_eq!(recorded[0].summary, "Performance Mode");
+    assert!(recorded[0].transient);
+    assert_eq!(recorded[0].sync_key, "clevo-cc-osd");
+    assert_eq!(recorded[1].replaces_id, 42);
+    assert_eq!(recorded[1].body, "Performance");
+
+    // Graceful fallback when no notification daemon owns the destination.
+    let mut missing_osd =
+        clevo_cc_cli::osd::OsdClient::with_destination("org.clevo.CC.test.MissingNotifications");
+    let fallback = missing_osd.notify(&clevo_cc_cli::osd::OsdMessage::new(
+        "Performance Mode",
+        "Quiet",
+        "preferences-system-power",
+    ));
+    assert!(matches!(
+        fallback,
+        clevo_cc_cli::osd::OsdOutcome::Unavailable { .. }
+    ));
 }

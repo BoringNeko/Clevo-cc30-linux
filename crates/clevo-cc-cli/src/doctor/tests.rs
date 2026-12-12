@@ -69,7 +69,41 @@ fn optional_interfaces_are_skipped_and_rgb15_does_not_require_ite() {
     assert_eq!(check(&report, "driver.ec_perf_reg").status, Status::Skip);
     assert_eq!(check(&report, "driver.mux_status").status, Status::Skip);
     assert_eq!(check(&report, "dmi.support_tier").status, Status::Warn);
+    assert_eq!(check(&report, "hotkey.config").status, Status::Skip);
+    assert_eq!(check(&report, "hotkey.evdev").status, Status::Skip);
+    assert_eq!(check(&report, "hotkey.osd").status, Status::Skip);
     assert_eq!(check(&report, "config.schema").status, Status::Skip);
+}
+
+#[test]
+fn doctor_checks_hotkey_config_and_evdev_readability() {
+    let fixture = Fixture::new();
+    fixture.put(
+        "/etc/clevo-cc/hotkeys.toml",
+        &crate::hotkey::config::default_template(),
+    );
+    fixture.put(
+        "/proc/bus/input/devices",
+        "N: Name=\"AT Translated Set 2 keyboard\"\nH: Handlers=sysrq kbd event4\nB: KEY=1\n",
+    );
+    fixture.put("/dev/input/event4", "");
+    let mut report = Report::new("Dbus");
+    fixture
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    assert_eq!(check(&report, "hotkey.config").status, Status::Pass);
+    assert_eq!(check(&report, "hotkey.evdev").status, Status::Pass);
+    assert!(check(&report, "hotkey.evdev")
+        .detail
+        .contains("AT Translated Set 2 keyboard"));
+
+    // Invalid hotkeys.toml reports Fail clearly.
+    fixture.put("/etc/clevo-cc/hotkeys.toml", "schema_version = 999\n");
+    let mut report = Report::new("Dbus");
+    fixture
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    assert_eq!(check(&report, "hotkey.config").status, Status::Fail);
 }
 
 #[test]

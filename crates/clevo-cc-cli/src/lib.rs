@@ -18,6 +18,8 @@
 pub mod commands;
 pub mod dbus;
 pub mod doctor;
+pub mod hotkey;
+pub mod osd;
 pub mod snapshot;
 
 use std::path::PathBuf;
@@ -97,6 +99,77 @@ pub enum Commands {
     /// Daemon TOML configuration validation, export and import.
     #[command(subcommand)]
     Config(ConfigCommand),
+    /// Hotkey actions, evdev listener, keyd/kanata triggers and XDG OSD notifications.
+    #[command(subcommand)]
+    Hotkey(HotkeyCommand),
+}
+
+/// Hotkey, macro integration and desktop OSD sub-commands.
+#[derive(Debug, Subcommand)]
+pub enum HotkeyCommand {
+    /// List all supported hotkey action names and safety gates.
+    List,
+    /// Discover candidate Linux keyboard/hotkey evdev devices and check readability.
+    Devices,
+    /// Write a documented starter `hotkeys.toml` configuration file.
+    InitConfig {
+        /// Destination path (defaults to `$XDG_CONFIG_HOME/clevo-cc/hotkeys.toml`).
+        #[arg(long, default_value_os_t = crate::hotkey::config::default_path())]
+        config: PathBuf,
+        /// Overwrite an existing configuration file.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Validate a `hotkeys.toml` file without starting a listener or touching hardware.
+    Validate {
+        /// Configuration file path.
+        #[arg(long, default_value_os_t = crate::hotkey::config::default_path())]
+        config: PathBuf,
+    },
+    /// Send a test XDG desktop OSD notification (gracefully logs when headless).
+    Notify {
+        /// Notification summary title.
+        #[arg(long)]
+        summary: String,
+        /// Notification detail body.
+        #[arg(long, default_value = "")]
+        body: String,
+        /// Freedesktop icon name.
+        #[arg(long, default_value = "preferences-system")]
+        icon: String,
+        /// Auto-dismiss timeout in milliseconds.
+        #[arg(long, default_value_t = crate::hotkey::config::DEFAULT_OSD_TIMEOUT_MS)]
+        timeout_ms: i32,
+    },
+    /// Execute a single hotkey action through `clevod` (ideal for KDE/GNOME/keyd/kanata).
+    Trigger {
+        /// Action name (run `clevo-cc hotkey list` for supported actions).
+        action: String,
+        /// Apply hardware writes after PolicyKit authorization; otherwise dry run.
+        #[arg(long)]
+        apply: bool,
+        /// Emit an XDG desktop OSD notification (gracefully falls back to log if headless).
+        #[arg(long)]
+        osd: bool,
+        /// OSD auto-dismiss timeout in milliseconds.
+        #[arg(long, default_value_t = crate::hotkey::config::DEFAULT_OSD_TIMEOUT_MS)]
+        osd_timeout_ms: i32,
+    },
+    /// Run a non-blocking read-only evdev hotkey listener backed by `clevod` over D-Bus.
+    Watch {
+        /// Hotkey configuration file path (falls back to built-in defaults if absent).
+        #[arg(long, default_value_os_t = crate::hotkey::config::default_path())]
+        config: PathBuf,
+        /// Optional `/dev/input/eventX` path or device-name substring filter (repeatable).
+        #[arg(long = "device")]
+        devices: Vec<String>,
+        /// Apply hardware writes after PolicyKit authorization; otherwise dry run.
+        #[arg(long)]
+        apply: bool,
+        /// Disable XDG OSD notifications even if enabled in `hotkeys.toml`.
+        #[arg(long)]
+        no_osd: bool,
+    },
 }
 
 /// Graphics MUX operations; switching requires D-Bus and explicit `--apply`.
