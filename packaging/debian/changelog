@@ -1,3 +1,14 @@
+clevo-cc-linux (0.2.6-1) unstable; urgency=medium
+
+  * Add global hotkeys with in-UI chord recording, KDE native OSD, and
+    the new-model DSDT porting checklist.
+  * Reorder tray performance submenu, add selectable window-close behavior,
+    and show the app version in Settings -> Application.
+  * Fix Power/Hotkeys page animations, Settings -> Keyboard scrollbar overflow,
+    and Electron SIGTRAP coredumps on stop/shutdown.
+
+ -- BoringNeko <noreply@github.com>  Sun, 13 Dec 2026 06:25:00 +0800
+
 clevo-cc-linux (0.2.5-1) unstable; urgency=medium
 
   * Add EC Mode 4 (Boost) performance mode, H2RAM state readback, and

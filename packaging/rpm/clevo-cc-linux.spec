@@ -122,6 +122,11 @@ dkms install -m clevo-cc -v %{version} >/dev/null 2>&1 || :
 /usr/src/clevo-cc-%{version}
 
 %changelog
+* Sun Dec 13 2026 BoringNeko <noreply@github.com> - 0.2.6-1
+- Add global hotkeys with KDE native OSD and new-model DSDT porting guide
+- Reorder tray submenu, add window-close selector, and show app version
+- Fix UI animations, settings scrollbar, and Electron SIGTRAP on shutdown
+
 * Sat Dec 12 2026 BoringNeko <noreply@github.com> - 0.2.5-1
 - Add EC Mode 4 (Boost) performance mode, H2RAM readback, and resume replay
 - Generalize fan_periods and graphics MUX probing across BIOS versions
