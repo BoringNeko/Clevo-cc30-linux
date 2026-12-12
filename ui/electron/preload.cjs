@@ -32,6 +32,13 @@ contextBridge.exposeInMainWorld("__CLEVO_ELECTRON__", {
     },
   },
 
+  /** Subscribe to instant hardware-state changes pushed by hotkeys or the tray. */
+  onHardwareChanged: (handler) => {
+    const listener = () => handler();
+    ipcRenderer.on("clevo:hardware-changed", listener);
+    return () => ipcRenderer.removeListener("clevo:hardware-changed", listener);
+  },
+
   /** Quit the whole application (tray included). */
   quit: () => ipcRenderer.invoke("clevo:quit"),
 });

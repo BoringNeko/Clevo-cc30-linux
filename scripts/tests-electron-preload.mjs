@@ -61,9 +61,10 @@ if (exposed) {
     `global is ${exposed.name}, expected __CLEVO_ELECTRON__ (see src/api/bridge.ts)`,
   );
   const api = exposed.api;
-  for (const method of ["invoke", "window", "quit"]) {
+  for (const method of ["invoke", "window", "onHardwareChanged", "quit"]) {
     check(typeof api[method] !== "undefined", `missing api.${method}`);
   }
+  check(typeof api.onHardwareChanged === "function", "api.onHardwareChanged is not callable");
   for (const method of [
     "minimize",
     "setFullscreen",

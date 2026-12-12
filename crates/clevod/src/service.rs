@@ -121,6 +121,8 @@ pub struct Service {
     fan_periods_only: bool,
     fan_poll_interval_ms: u64,
     fan_poll: Mutex<FanPoll>,
+    /// Cached immutable firmware capabilities for `TransportKind::Driver`.
+    driver_capabilities: Mutex<Option<Capabilities>>,
     /// Last applied fan mode, mirrored for persistence.
     last_fan_mode: AtomicU64,
     /// Last applied perf mode; `u64::MAX` means "unset".
@@ -233,6 +235,7 @@ impl Service {
             fan_periods_only,
             fan_poll_interval_ms: 0,
             fan_poll: Mutex::new(FanPoll::default()),
+            driver_capabilities: Mutex::new(None),
             last_fan_mode: AtomicU64::new(UNSET),
             last_perf_mode: AtomicU64::new(UNSET),
             perf_mode_gen: AtomicU64::new(0),
@@ -758,7 +761,19 @@ impl Service {
     }
 
     /// Read page 7 capabilities, falling back to the verified GCMD queries.
+    ///
+    /// For the kernel-driver backend, firmware capability bits are static for
+    /// the boot; caching the first successful read avoids five ACPI `_DSM`
+    /// queries on every performance-mode switch.
     pub fn read_capabilities(&self) -> Result<Capabilities, ServiceError> {
+        if self.transport.kind() == clevo_transport::TransportKind::Driver {
+            if let Some(cached) = *self.driver_capabilities.lock().unwrap() {
+                return Ok(cached);
+            }
+            let caps = self.transport.read_capabilities()?;
+            *self.driver_capabilities.lock().unwrap() = Some(caps);
+            return Ok(caps);
+        }
         Ok(self.transport.read_capabilities()?)
     }
 

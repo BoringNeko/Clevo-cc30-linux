@@ -6,7 +6,7 @@
 //! degrade cleanly to a non-fatal fallback result so hotkey actions never fail.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use zbus::zvariant::Value;
 
@@ -16,6 +16,10 @@ pub const NOTIFICATIONS_BUS_NAME: &str = "org.freedesktop.Notifications";
 pub const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 /// Standard XDG Desktop Notifications interface name.
 pub const NOTIFICATIONS_INTERFACE: &str = "org.freedesktop.Notifications";
+
+const KDE_OSD_BUS_NAME: &str = "org.kde.plasmashell";
+const KDE_OSD_PATH: &str = "/org/kde/osdService";
+const KDE_OSD_INTERFACE: &str = "org.kde.osdService";
 
 const OSD_APP_NAME: &str = "Clevo Control Center";
 const OSD_SYNC_KEY: &str = "clevo-cc-osd";
@@ -75,7 +79,9 @@ pub enum OsdOutcome {
 pub struct OsdClient {
     destination: String,
     replaces_id: u32,
+    last_sent: Option<Instant>,
     timeout: Duration,
+    connection: Option<zbus::blocking::Connection>,
 }
 
 impl Default for OsdClient {
@@ -95,7 +101,9 @@ impl OsdClient {
         Self {
             destination: destination.into(),
             replaces_id: 0,
+            last_sent: None,
             timeout: Duration::from_secs(2),
+            connection: None,
         }
     }
 
@@ -106,23 +114,34 @@ impl OsdClient {
 
     /// Send an OSD notification, degrading cleanly when no session notification service exists.
     pub fn notify(&mut self, message: &OsdMessage) -> OsdOutcome {
-        let connection = match zbus::blocking::connection::Builder::session() {
-            Ok(builder) => match builder.method_timeout(self.timeout).build() {
-                Ok(conn) => conn,
+        let connection = match self.connection.clone() {
+            Some(conn) => conn,
+            None => match zbus::blocking::connection::Builder::session() {
+                Ok(builder) => match builder.method_timeout(self.timeout).build() {
+                    Ok(conn) => {
+                        self.connection = Some(conn.clone());
+                        conn
+                    }
+                    Err(error) => {
+                        return OsdOutcome::Unavailable {
+                            reason: format!("session D-Bus unavailable: {error}"),
+                        };
+                    }
+                },
                 Err(error) => {
                     return OsdOutcome::Unavailable {
                         reason: format!("session D-Bus unavailable: {error}"),
                     };
                 }
             },
-            Err(error) => {
-                return OsdOutcome::Unavailable {
-                    reason: format!("session D-Bus unavailable: {error}"),
-                };
-            }
         };
 
-        self.notify_on(&connection, message)
+        let outcome = self.notify_on(&connection, message);
+        if matches!(outcome, OsdOutcome::Unavailable { .. }) {
+            // Drop cached connection in case the session bus restarted.
+            self.connection = None;
+        }
+        outcome
     }
 
     /// Send an OSD notification on an existing D-Bus connection.
@@ -131,19 +150,31 @@ impl OsdClient {
         connection: &zbus::blocking::Connection,
         message: &OsdMessage,
     ) -> OsdOutcome {
-        let proxy = match zbus::blocking::Proxy::new(
-            connection,
-            self.destination.as_str(),
-            NOTIFICATIONS_PATH,
-            NOTIFICATIONS_INTERFACE,
-        ) {
-            Ok(proxy) => proxy,
-            Err(error) => {
-                return OsdOutcome::Unavailable {
-                    reason: format!("notification proxy failed: {error}"),
-                };
-            }
-        };
+        // Prefer KDE Plasma's native centered OSD overlay on production calls
+        // targeting the standard notification bus name.
+        if self.destination == NOTIFICATIONS_BUS_NAME && try_kde_osd(connection, message) {
+            return OsdOutcome::Delivered { id: 0 };
+        }
+
+        let proxy: zbus::blocking::Proxy<'_> =
+            match zbus::blocking::proxy::Builder::<zbus::blocking::Proxy<'_>>::new(connection)
+                .destination(self.destination.as_str())
+                .and_then(|b| b.path(NOTIFICATIONS_PATH))
+                .and_then(|b| b.interface(NOTIFICATIONS_INTERFACE))
+                .map(|b| b.cache_properties(zbus::proxy::CacheProperties::No))
+                .and_then(|b| b.build())
+            {
+                Ok(proxy) => proxy,
+                Err(error) => {
+                    return OsdOutcome::Unavailable {
+                        reason: format!("notification proxy failed: {error}"),
+                    };
+                }
+            };
+
+        let now = Instant::now();
+        let replaces_id =
+            effective_replaces_id(self.replaces_id, self.last_sent, now, message.timeout_ms);
 
         let actions: Vec<&str> = Vec::new();
         let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
@@ -159,7 +190,7 @@ impl OsdClient {
             "Notify",
             &(
                 OSD_APP_NAME,
-                self.replaces_id,
+                replaces_id,
                 message.icon.as_str(),
                 message.summary.as_str(),
                 message.body.as_str(),
@@ -179,6 +210,7 @@ impl OsdClient {
         match reply.body().deserialize::<u32>() {
             Ok(id) => {
                 self.replaces_id = id;
+                self.last_sent = Some(Instant::now());
                 OsdOutcome::Delivered { id }
             }
             Err(error) => OsdOutcome::Unavailable {
@@ -186,6 +218,53 @@ impl OsdClient {
             },
         }
     }
+}
+
+/// Only reuse `replaces_id` while the previous notification is still likely
+/// visible on screen. On KDE Plasma (bug #513275), passing an expired
+/// `replaces_id` silently fails to display a new popup.
+fn effective_replaces_id(
+    replaces_id: u32,
+    last_sent: Option<Instant>,
+    now: Instant,
+    timeout_ms: i32,
+) -> u32 {
+    if replaces_id == 0 {
+        return 0;
+    }
+    let Some(sent_at) = last_sent else {
+        return 0;
+    };
+    let window = if timeout_ms > 0 {
+        Duration::from_millis((timeout_ms as u64).saturating_sub(300))
+    } else {
+        Duration::from_millis(1_500)
+    };
+    if !window.is_zero() && now.duration_since(sent_at) < window {
+        replaces_id
+    } else {
+        0
+    }
+}
+
+fn try_kde_osd(connection: &zbus::blocking::Connection, message: &OsdMessage) -> bool {
+    let Ok(proxy) = zbus::blocking::proxy::Builder::<zbus::blocking::Proxy<'_>>::new(connection)
+        .destination(KDE_OSD_BUS_NAME)
+        .and_then(|b| b.path(KDE_OSD_PATH))
+        .and_then(|b| b.interface(KDE_OSD_INTERFACE))
+        .map(|b| b.cache_properties(zbus::proxy::CacheProperties::No))
+        .and_then(|b| b.build())
+    else {
+        return false;
+    };
+    let text = if message.body.is_empty() {
+        message.summary.clone()
+    } else {
+        format!("{}: {}", message.summary, message.body.replace('\n', " · "))
+    };
+    proxy
+        .call_method("showText", &(message.icon.as_str(), text.as_str()))
+        .is_ok()
 }
 
 /// Check without activating any service whether `org.freedesktop.Notifications`
@@ -211,4 +290,26 @@ pub fn probe_notification_daemon() -> Result<Option<String>, String> {
         .get_name_owner(name)
         .map_err(|error| error.to_string())?;
     Ok(Some(owner.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replaces_id_resets_after_timeout_window() {
+        let t0 = Instant::now();
+        assert_eq!(
+            effective_replaces_id(42, Some(t0), t0 + Duration::from_millis(600), 2000),
+            42
+        );
+        assert_eq!(
+            effective_replaces_id(42, Some(t0), t0 + Duration::from_millis(1750), 2000),
+            0
+        );
+        assert_eq!(
+            effective_replaces_id(42, Some(t0), t0 + Duration::from_millis(2000), 0),
+            0
+        );
+    }
 }

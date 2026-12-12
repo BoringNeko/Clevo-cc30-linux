@@ -139,6 +139,7 @@ struct CurveJson {
 }
 
 /// Blocking wrapper around the async zbus proxy.
+#[derive(Clone)]
 pub struct DaemonClient {
     connection: zbus::blocking::Connection,
     destination: String,
@@ -174,12 +175,12 @@ impl DaemonClient {
     }
 
     fn proxy(&self) -> Result<zbus::blocking::Proxy<'_>, UiError> {
-        Ok(zbus::blocking::Proxy::new(
-            &self.connection,
-            self.destination.as_str(),
-            DBUS_PATH,
-            DBUS_INTERFACE,
-        )?)
+        Ok(zbus::blocking::proxy::Builder::new(&self.connection)
+            .destination(self.destination.as_str())?
+            .path(DBUS_PATH)?
+            .interface(DBUS_INTERFACE)?
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()?)
     }
 
     fn prop<T>(&self, name: &str) -> Result<T, UiError>
@@ -191,6 +192,16 @@ impl DaemonClient {
         T::try_from(value).map_err(|e| UiError {
             message: format!("could not decode property {name}: {e}"),
         })
+    }
+
+    /// Read only the daemon's cached performance mode (`255` = unset).
+    pub fn perf_mode(&self) -> Result<u8, UiError> {
+        self.prop("PerfMode")
+    }
+
+    /// Read only the daemon's cached fan mode (`255` = unset).
+    pub fn fan_mode(&self) -> Result<u8, UiError> {
+        self.prop("FanMode")
     }
 
     /// Ask the daemon to poll the hardware once.
@@ -360,27 +371,62 @@ impl DaemonClient {
     }
 
     /// Read the full cached snapshot without invoking hardware reads.
+    ///
+    /// Fetches all properties in a single `Properties.GetAll` round-trip so
+    /// polling, tray refreshes, and status hotkeys avoid 10 separate bus calls.
     pub fn snapshot(&self) -> Result<FanSnapshot, UiError> {
-        let fan_count: u8 = self.prop("FanCount")?;
+        let props_proxy: zbus::blocking::Proxy<'_> =
+            zbus::blocking::proxy::Builder::<zbus::blocking::Proxy<'_>>::new(&self.connection)
+                .destination(self.destination.as_str())?
+                .path(DBUS_PATH)?
+                .interface("org.freedesktop.DBus.Properties")?
+                .cache_properties(zbus::proxy::CacheProperties::No)
+                .build()?;
+        let all: std::collections::HashMap<String, zbus::zvariant::OwnedValue> =
+            props_proxy.call("GetAll", &(DBUS_INTERFACE,))?;
+
+        fn extract<T>(
+            map: &std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+            name: &str,
+        ) -> Result<T, UiError>
+        where
+            T: TryFrom<zbus::zvariant::OwnedValue>,
+            <T as TryFrom<zbus::zvariant::OwnedValue>>::Error: std::fmt::Display,
+        {
+            let value = map
+                .get(name)
+                .ok_or_else(|| UiError {
+                    message: format!("missing property {name}"),
+                })?
+                .try_clone()
+                .map_err(|e| UiError {
+                    message: format!("could not clone property {name}: {e}"),
+                })?;
+            T::try_from(value).map_err(|e| UiError {
+                message: format!("could not decode property {name}: {e}"),
+            })
+        }
+
+        let fan_count: u8 = extract(&all, "FanCount")?;
         let reading = |rpm: u32, temp_c: u8, index: u8| FanReading {
             rpm,
             temp_c: (temp_c != 0).then_some(temp_c),
             available: fan_count == 0 || index <= fan_count,
         };
         Ok(FanSnapshot {
-            cpu: reading(self.prop("CpuRpm")?, self.prop("CpuTempC")?, 1),
-            gpu1: reading(self.prop("GpuRpm")?, self.prop("GpuTempC")?, 2),
+            cpu: reading(extract(&all, "CpuRpm")?, extract(&all, "CpuTempC")?, 1),
+            gpu1: reading(extract(&all, "GpuRpm")?, extract(&all, "GpuTempC")?, 2),
             gpu2: FanReading {
                 rpm: 0,
                 temp_c: None,
                 available: fan_count >= 3,
             },
-            freshness: self.prop("FanFreshness")?,
+            freshness: extract(&all, "FanFreshness")?,
             fan_count,
-            fan_mode: self.prop("FanMode")?,
-            perf_mode: self.prop("PerfMode")?,
-            writable: self.prop("Writable")?,
-            curve_writable: self.prop("CurveWritable")?,
+            fan_mode: extract(&all, "FanMode")?,
+            perf_mode: extract(&all, "PerfMode")?,
+            writable: extract(&all, "Writable")?,
+            curve_writable: extract(&all, "CurveWritable")?,
         })
     }
 

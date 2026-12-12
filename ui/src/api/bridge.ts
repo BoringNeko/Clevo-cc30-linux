@@ -30,6 +30,7 @@ interface ElectronBridge {
     close(): Promise<void>;
     onResized(handler: () => void): (() => void) | Promise<() => void>;
   };
+  onHardwareChanged?(handler: () => void): (() => void) | Promise<() => void>;
   quit(): Promise<void>;
 }
 
@@ -110,6 +111,26 @@ export async function isWindowVisible(): Promise<boolean> {
     return !(await win.isMinimized()) && (await win.isVisible());
   } catch {
     return false;
+  }
+}
+
+/**
+ * Subscribe to instant hardware-change notifications pushed by global hotkeys
+ * or the system tray, so open UI pages refresh immediately instead of waiting
+ * for the periodic polling timer.
+ */
+export async function subscribeHardwareChanged(handler: () => void): Promise<() => void> {
+  const electron = typeof window !== "undefined" ? window.__CLEVO_ELECTRON__ : undefined;
+  if (electron?.onHardwareChanged) {
+    return await electron.onHardwareChanged(handler);
+  }
+  try {
+    const { isTauri } = await import("@tauri-apps/api/core");
+    if (!isTauri()) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return await listen("clevo:hardware-changed", () => handler());
+  } catch {
+    return () => {};
   }
 }
 

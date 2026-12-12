@@ -123,8 +123,12 @@ async function startBackend() {
       const line = raw.trim();
       if (line === "CLEVO_CC_EVENT show_main_window") {
         showWindow();
-      } else if (line === "CLEVO_CC_EVENT refresh_tray") {
-        void refreshTray();
+      } else if (line === "CLEVO_CC_EVENT hardware_changed") {
+        notifyHardwareChanged();
+      } else if (line.startsWith("CLEVO_CC_EVENT refresh_tray")) {
+        const parts = line.split(/\s+/);
+        const parsed = parts.length >= 3 ? Number(parts[2]) : NaN;
+        void refreshTray(Number.isFinite(parsed) ? parsed : undefined);
       }
     }
   });
@@ -252,20 +256,31 @@ async function currentPerfMode() {
   }
 }
 
+function notifyHardwareChanged() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("clevo:hardware-changed");
+  }
+}
+
 async function applyPerfMode(value) {
   const mode = PERF_MODES.find((m) => m.value === value);
   if (!mode) return;
   try {
     await bridgeInvoke("set_perf_mode", { mode: mode.name });
+    notifyHardwareChanged();
+    await refreshTray(value);
   } catch (e) {
     console.error("tray: could not set performance mode:", e.message);
+    await refreshTray();
   }
-  await refreshTray();
 }
 
-async function refreshTray() {
+async function refreshTray(activeOverride) {
   if (!tray) return;
-  const active = await currentPerfMode();
+  const active =
+    typeof activeOverride === "number" && PERF_MODES.some((m) => m.value === activeOverride)
+      ? activeOverride
+      : await currentPerfMode();
   const template = [
     {
       label: "性能模式",

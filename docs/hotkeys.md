@@ -8,7 +8,7 @@
 - **绝不阻塞硬件轮询**：热键动作运行在用户会话侧（`clevo-cc hotkey`），通过独立 D-Bus 客户端调用 `clevod`，完全不参与 `clevod` 的风扇/EC 轮询循环；`hotkey watch` 采用独立读线程 + 有界队列非阻塞分发，即使正在等待 PolicyKit 弹窗也绝不卡顿键盘输入。
 - **写操作单点 + PolicyKit + 默认干跑**：所有硬件写入都经 `clevod` 与 PolicyKit 校验，未加 `--apply` 时默认 dry-run。
 - **性能循环安全底线**：`cycle-perf` 只在固件支持的标准模式（`quiet` → `pwrsaving` → `entertainment` → `performance`）间循环，**绝不自动切入 EC Mode 4（`0x42`）**；若当前处于 Mode 4，按 `cycle-perf` 会安全退回标准档位。
-- **原生 XDG OSD 与无桌面降级**：直接通过会话 D-Bus 调用 `org.freedesktop.Notifications`（带 `transient=true` 与 `x-canonical-private-synchronous=clevo-cc-osd`，连按时原地刷新、不污染通知历史）；无桌面环境或无通知守护进程时自动降级为纯文本日志，不报错、不崩溃。
+- **原生桌面 OSD 与无桌面降级**：在 KDE Plasma 下优先调用原生居中 OSD（`org.kde.plasmashell` `/org/kde/osdService` `showText`，实时原地刷新、全屏可见且不污染通知历史），其余桌面自动回退到 XDG `org.freedesktop.Notifications`（并在通知过期后重置 `replaces_id`，避免过期 ID 导致弹窗静默丢失）；无桌面环境或无通知服务时优雅降级为纯文本日志。
 
 > **关于 P15 23 硬件 Fn 键（DSDT 实测说明）**：在 COLORFUL P15 23 的 DSDT 中，ACPI 设备 `DCHU` 的 `HKDR` 标志在 Linux 下默认为 `0`，因此固件内建的屏幕亮度（`Video Bus`）、音量与基础 Fn 组合直接走 Linux 标准内核输入子系统，不会被本驱动劫持或冲突。用户可以将任意空闲组合键（如 `Super+Alt+P/F/K/C/S`）或 `keyd`/`kanata` 映射出的 `KEY_PROG1..4` / `F13..F24` 绑定到 `clevo-cc` 动作。
 

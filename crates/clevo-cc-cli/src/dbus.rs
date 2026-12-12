@@ -199,13 +199,16 @@ impl DbusClient {
     }
 
     fn proxy<'a>(&'a self, interface: &'a str) -> Result<zbus::blocking::Proxy<'a>, DbusError> {
-        zbus::blocking::Proxy::new(
-            &self.connection,
-            self.destination.as_str(),
-            DBUS_PATH,
-            interface,
-        )
-        .map_err(|e| DbusError::Unavailable(e.to_string()))
+        zbus::blocking::proxy::Builder::new(&self.connection)
+            .destination(self.destination.as_str())
+            .map_err(|e| DbusError::Unavailable(e.to_string()))?
+            .path(DBUS_PATH)
+            .map_err(|e| DbusError::Unavailable(e.to_string()))?
+            .interface(interface)
+            .map_err(|e| DbusError::Unavailable(e.to_string()))?
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()
+            .map_err(|e| DbusError::Unavailable(e.to_string()))
     }
 
     /// Invoke `Poll` to refresh the daemon's cache.

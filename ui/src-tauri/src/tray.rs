@@ -26,7 +26,7 @@ use tauri::{
     image::Image,
     menu::{IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{TrayIcon, TrayIconBuilder},
-    AppHandle, Manager, Wry,
+    AppHandle, Emitter, Manager, Wry,
 };
 
 use crate::dbus::DaemonClient;
@@ -125,7 +125,10 @@ fn apply_perf_mode(app: &AppHandle, value: u8) {
     };
 
     match DaemonClient::system().and_then(|c| c.set_perf_mode(name)) {
-        Ok(_) => refresh_menu(app, Some(value)),
+        Ok(_) => {
+            refresh_menu(app, Some(value));
+            let _ = app.emit("clevo:hardware-changed", ());
+        }
         Err(e) => eprintln!("tray: could not set performance mode: {}", e.message),
     }
 }

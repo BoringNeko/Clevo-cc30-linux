@@ -15,6 +15,7 @@ import BatteryChargingFullIcon from "@mui/icons-material/BatteryChargingFull";
 import PowerSettingsNewIcon from "@mui/icons-material/PowerSettingsNew";
 import RefreshIcon from "@mui/icons-material/Refresh";
 import SaveIcon from "@mui/icons-material/Save";
+import { subscribeHardwareChanged } from "../api/bridge";
 import { DESKTOP_PROFILES, getPower, setChargeThresholds, type Battery, type PowerSnapshot } from "../api/power";
 import { setPerfMode } from "../api/daemon";
 import { CardHeader, GlassCard } from "./GlassCard";
@@ -99,9 +100,16 @@ export function PowerPage({ onModeChanged }: { onModeChanged: () => void }) {
       } catch (err) { if (active) setError(String(err)); }
       finally { reading = false; }
     };
+    let release: (() => void) | null = null;
+    void subscribeHardwareChanged(() => {
+      if (active) void read();
+    }).then((unsub) => {
+      if (active) release = unsub;
+      else unsub();
+    });
     void read();
     const timer = window.setInterval(() => void read(), 5000);
-    return () => { active = false; window.clearInterval(timer); };
+    return () => { active = false; release?.(); window.clearInterval(timer); };
   }, []);
   const profiles = DESKTOP_PROFILES.filter((entry) => snapshot?.platform_profile.driver === "clevo-cc" && snapshot.platform_profile.choices.includes(entry.profile));
   const changeMode = async (profile: string) => {

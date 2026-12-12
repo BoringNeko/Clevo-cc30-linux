@@ -4,6 +4,7 @@ import Box from "@mui/material/Box";
 import CssBaseline from "@mui/material/CssBaseline";
 import Typography from "@mui/material/Typography";
 import { ThemeProvider } from "@mui/material/styles";
+import { subscribeHardwareChanged } from "./api/bridge";
 import {
   getFanCurve,
   getFactoryCurve,
@@ -210,6 +211,15 @@ export default function App() {
     }
   }, []);
 
+  const refreshSnapshotOnly = useCallback(async () => {
+    try {
+      applySnapshot(await getFanSnapshot());
+      setError(null);
+    } catch (e) {
+      setError(String(e));
+    }
+  }, [applySnapshot]);
+
   // Periodic refresh.
   useEffect(() => {
     timer.current = window.setInterval(refresh, POLL_INTERVAL_MS);
@@ -220,6 +230,22 @@ export default function App() {
       }
     };
   }, [refresh]);
+
+  // Instant refresh when a global hotkey or the tray mutates hardware modes.
+  useEffect(() => {
+    let activeSub = true;
+    let release: (() => void) | null = null;
+    void subscribeHardwareChanged(() => {
+      if (activeSub) void refreshSnapshotOnly();
+    }).then((unsub) => {
+      if (activeSub) release = unsub;
+      else unsub();
+    });
+    return () => {
+      activeSub = false;
+      release?.();
+    };
+  }, [refreshSnapshotOnly]);
 
   const navigate = (id: string) => {
     if (isPageId(id)) setActive(id);

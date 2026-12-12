@@ -39,6 +39,10 @@ const NOTIFICATIONS_BUS_NAME: &str = "org.freedesktop.Notifications";
 const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
 const NOTIFICATIONS_INTERFACE: &str = "org.freedesktop.Notifications";
 
+const KDE_OSD_BUS_NAME: &str = "org.kde.plasmashell";
+const KDE_OSD_PATH: &str = "/org/kde/osdService";
+const KDE_OSD_INTERFACE: &str = "org.kde.osdService";
+
 const EV_KEY: u16 = 0x01;
 const KEY_RELEASE: i32 = 0;
 const KEY_PRESS: i32 = 1;
@@ -456,6 +460,7 @@ struct QueuedAction {
 struct ShellHooks {
     open_ui: Arc<dyn Fn() -> Result<String, String> + Send + Sync>,
     on_perf_changed: Arc<dyn Fn(u8) + Send + Sync>,
+    on_hardware_changed: Arc<dyn Fn() + Send + Sync>,
 }
 
 impl Default for ShellHooks {
@@ -463,6 +468,7 @@ impl Default for ShellHooks {
         Self {
             open_ui: Arc::new(|| Ok("已请求打开控制中心".into())),
             on_perf_changed: Arc::new(|_| {}),
+            on_hardware_changed: Arc::new(|| {}),
         }
     }
 }
@@ -470,7 +476,9 @@ impl Default for ShellHooks {
 struct ActionRuntimeState {
     previous_fan_mode: String,
     last_kbd_brightness: u8,
+    cached_power_modes: Option<clevo_proto::PowerModeSupport>,
     osd_replaces_id: u32,
+    osd_last_sent: Option<Instant>,
 }
 
 impl Default for ActionRuntimeState {
@@ -478,7 +486,9 @@ impl Default for ActionRuntimeState {
         Self {
             previous_fan_mode: "auto".into(),
             last_kbd_brightness: 100,
+            cached_power_modes: None,
             osd_replaces_id: 0,
+            osd_last_sent: None,
         }
     }
 }
@@ -490,6 +500,8 @@ struct HotkeysManager {
     watched_paths: Mutex<HashSet<PathBuf>>,
     last_event: Arc<Mutex<Option<String>>>,
     action_state: Arc<Mutex<ActionRuntimeState>>,
+    daemon_client: Arc<Mutex<Option<DaemonClient>>>,
+    osd_conn: Arc<Mutex<Option<zbus::blocking::Connection>>>,
     hooks: Arc<RwLock<ShellHooks>>,
     tx: SyncSender<QueuedAction>,
 }
@@ -503,9 +515,11 @@ fn manager() -> &'static HotkeysManager {
 /// Start global hotkey watching under the Tauri shell (with direct window show + tray refresh).
 #[cfg(feature = "tauri-shell")]
 pub fn start_for_tauri(app: tauri::AppHandle) {
+    use tauri::Emitter;
     let mgr = manager();
     let app_show = app.clone();
-    let app_tray = app;
+    let app_tray = app.clone();
+    let app_hw = app;
     if let Ok(mut hooks) = mgr.hooks.write() {
         *hooks = ShellHooks {
             open_ui: Arc::new(move || {
@@ -514,6 +528,9 @@ pub fn start_for_tauri(app: tauri::AppHandle) {
             }),
             on_perf_changed: Arc::new(move |value| {
                 crate::tray::refresh_tray_mode(&app_tray, Some(value));
+            }),
+            on_hardware_changed: Arc::new(move || {
+                let _ = app_hw.emit("clevo:hardware-changed", ());
             }),
         };
     }
@@ -530,8 +547,12 @@ pub fn start_for_serve() {
                 let _ = std::io::Write::flush(&mut std::io::stdout());
                 Ok("已唤起控制中心窗口".into())
             }),
-            on_perf_changed: Arc::new(|_| {
-                println!("CLEVO_CC_EVENT refresh_tray");
+            on_perf_changed: Arc::new(|value| {
+                println!("CLEVO_CC_EVENT refresh_tray {value}");
+                let _ = std::io::Write::flush(&mut std::io::stdout());
+            }),
+            on_hardware_changed: Arc::new(|| {
+                println!("CLEVO_CC_EVENT hardware_changed");
                 let _ = std::io::Write::flush(&mut std::io::stdout());
             }),
         };
@@ -584,12 +605,16 @@ impl HotkeysManager {
         let recording = Arc::new(AtomicBool::new(false));
         let last_event = Arc::new(Mutex::new(None));
         let action_state = Arc::new(Mutex::new(ActionRuntimeState::default()));
+        let daemon_client = Arc::new(Mutex::new(None));
+        let osd_conn = Arc::new(Mutex::new(None));
         let hooks = Arc::new(RwLock::new(ShellHooks::default()));
         let (tx, rx) = mpsc::sync_channel::<QueuedAction>(ACTION_QUEUE_CAPACITY);
 
         let worker_runtime = Arc::clone(&runtime);
         let worker_last = Arc::clone(&last_event);
         let worker_state = Arc::clone(&action_state);
+        let worker_daemon = Arc::clone(&daemon_client);
+        let worker_osd = Arc::clone(&osd_conn);
         let worker_hooks = Arc::clone(&hooks);
         let _ = thread::Builder::new()
             .name("clevo-hotkey-worker".into())
@@ -602,6 +627,8 @@ impl HotkeysManager {
                     let outcome = execute_live_action(
                         &queued.action,
                         &worker_state,
+                        &worker_daemon,
+                        &worker_osd,
                         &worker_hooks,
                         osd_enabled,
                         osd_timeout_ms,
@@ -612,6 +639,7 @@ impl HotkeysManager {
                             if osd_enabled {
                                 send_osd_best_effort(
                                     &worker_state,
+                                    &worker_osd,
                                     "热键执行失败",
                                     &err,
                                     "dialog-warning",
@@ -634,6 +662,8 @@ impl HotkeysManager {
             watched_paths: Mutex::new(HashSet::new()),
             last_event,
             action_state,
+            daemon_client,
+            osd_conn,
             hooks,
             tx,
         }
@@ -648,6 +678,8 @@ impl HotkeysManager {
         let msg = execute_live_action(
             action,
             &self.action_state,
+            &self.daemon_client,
+            &self.osd_conn,
             &self.hooks,
             osd_enabled,
             osd_timeout_ms,
@@ -863,9 +895,48 @@ impl HotkeysManager {
     }
 }
 
+fn get_or_connect_daemon(slot: &Arc<Mutex<Option<DaemonClient>>>) -> Result<DaemonClient, String> {
+    if let Ok(guard) = slot.lock() {
+        if let Some(client) = guard.as_ref() {
+            return Ok(client.clone());
+        }
+    }
+    let fresh = DaemonClient::system().map_err(|e| e.message)?;
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some(fresh.clone());
+    }
+    Ok(fresh)
+}
+
+fn reset_daemon_client(slot: &Arc<Mutex<Option<DaemonClient>>>) {
+    if let Ok(mut guard) = slot.lock() {
+        *guard = None;
+    }
+}
+
+/// Run a read-only daemon query against the persistent client, reconnecting once
+/// if the cached bus connection went stale (for example after `clevod` restarts).
+fn query_daemon<T>(
+    slot: &Arc<Mutex<Option<DaemonClient>>>,
+    op: impl Fn(&DaemonClient) -> Result<T, crate::dbus::UiError>,
+) -> Result<(DaemonClient, T), String> {
+    let client = get_or_connect_daemon(slot)?;
+    match op(&client) {
+        Ok(val) => Ok((client, val)),
+        Err(_) => {
+            reset_daemon_client(slot);
+            let fresh = get_or_connect_daemon(slot)?;
+            let val = op(&fresh).map_err(|e| e.message)?;
+            Ok((fresh, val))
+        }
+    }
+}
+
 fn execute_live_action(
     action: &str,
     state: &Arc<Mutex<ActionRuntimeState>>,
+    daemon_slot: &Arc<Mutex<Option<DaemonClient>>>,
+    osd_conn: &Arc<Mutex<Option<zbus::blocking::Connection>>>,
     hooks: &Arc<RwLock<ShellHooks>>,
     osd_enabled: bool,
     osd_timeout_ms: i32,
@@ -879,6 +950,7 @@ fn execute_live_action(
         if osd_enabled {
             send_osd_best_effort(
                 state,
+                osd_conn,
                 "Clevo 控制中心",
                 &msg,
                 "preferences-system",
@@ -888,10 +960,8 @@ fn execute_live_action(
         return Ok(msg);
     }
 
-    let client = DaemonClient::system().map_err(|e| e.message)?;
-
     if action == "show-status" {
-        let snap = client.snapshot().map_err(|e| e.message)?;
+        let (_, snap) = query_daemon(daemon_slot, DaemonClient::snapshot)?;
         let perf = perf_label_by_value(snap.perf_mode);
         let fan = fan_label_by_value(snap.fan_mode);
         let cpu_temp = snap
@@ -909,50 +979,80 @@ fn execute_live_action(
             snap.cpu.rpm, snap.gpu1.rpm
         );
         if osd_enabled {
-            send_osd_best_effort(state, "Clevo 控制中心", &body, "computer", osd_timeout_ms);
+            send_osd_best_effort(
+                state,
+                osd_conn,
+                "Clevo 控制中心",
+                &body,
+                "computer",
+                osd_timeout_ms,
+            );
         }
         return Ok(format!("状态：性能={perf}，风扇={fan}"));
     }
 
     if action == "cycle-perf" {
-        let snap = client.snapshot().map_err(|e| e.message)?;
-        let caps = client.capabilities().map_err(|e| e.message)?;
-        let next = next_standard_perf_mode(snap.perf_mode, &caps.power_modes)
+        let (client, current_perf) = query_daemon(daemon_slot, DaemonClient::perf_mode)?;
+        let power_modes = {
+            let cached = state.lock().ok().and_then(|s| s.cached_power_modes);
+            match cached {
+                Some(modes) => modes,
+                None => {
+                    let caps = client.capabilities().map_err(|e| e.message)?;
+                    if let Ok(mut st) = state.lock() {
+                        st.cached_power_modes = Some(caps.power_modes);
+                    }
+                    caps.power_modes
+                }
+            }
+        };
+        let next = next_standard_perf_mode(current_perf, &power_modes)
             .ok_or_else(|| "固件未报告可用的标准性能模式".to_string())?;
-        let applied = client.set_perf_mode(next).map_err(|e| e.message)?;
-        notify_perf_changed(hooks, applied);
+        let applied = client.set_perf_mode(next).map_err(|e| {
+            reset_daemon_client(daemon_slot);
+            e.message
+        })?;
         let label = perf_label_by_name(next);
         if osd_enabled {
             send_osd_best_effort(
                 state,
+                osd_conn,
                 "性能模式",
                 label,
-                "preferences-system-power",
+                perf_icon_by_name(next),
                 osd_timeout_ms,
             );
         }
+        notify_hardware_changed(hooks);
+        notify_perf_changed(hooks, applied);
         return Ok(format!("性能模式已切换为 {label}"));
     }
 
     if let Some(mode) = action.strip_prefix("set-perf:") {
-        let applied = client.set_perf_mode(mode).map_err(|e| e.message)?;
-        notify_perf_changed(hooks, applied);
+        let client = get_or_connect_daemon(daemon_slot)?;
+        let applied = client.set_perf_mode(mode).map_err(|e| {
+            reset_daemon_client(daemon_slot);
+            e.message
+        })?;
         let label = perf_label_by_name(mode);
         if osd_enabled {
             send_osd_best_effort(
                 state,
+                osd_conn,
                 "性能模式",
                 label,
-                "preferences-system-power",
+                perf_icon_by_name(mode),
                 osd_timeout_ms,
             );
         }
+        notify_hardware_changed(hooks);
+        notify_perf_changed(hooks, applied);
         return Ok(format!("性能模式已切换为 {label}"));
     }
 
     if action == "toggle-fan-max" {
-        let snap = client.snapshot().map_err(|e| e.message)?;
-        let current = fan_name_by_value(snap.fan_mode);
+        let (client, fan_mode_val) = query_daemon(daemon_slot, DaemonClient::fan_mode)?;
+        let current = fan_name_by_value(fan_mode_val);
         let target = {
             let mut st = state.lock().unwrap();
             if current == Some("max") {
@@ -964,37 +1064,71 @@ fn execute_live_action(
                 "max".to_string()
             }
         };
-        let _ = client.set_fan_mode(&target).map_err(|e| e.message)?;
+        let _ = client.set_fan_mode(&target).map_err(|e| {
+            reset_daemon_client(daemon_slot);
+            e.message
+        })?;
         let label = fan_label_by_name(&target);
         if osd_enabled {
-            send_osd_best_effort(state, "风扇模式", label, "weather-windy", osd_timeout_ms);
+            send_osd_best_effort(
+                state,
+                osd_conn,
+                "风扇模式",
+                label,
+                "speedometer",
+                osd_timeout_ms,
+            );
         }
+        notify_hardware_changed(hooks);
         return Ok(format!("风扇模式已切换为 {label}"));
     }
 
     if action == "cycle-fan" {
-        let snap = client.snapshot().map_err(|e| e.message)?;
-        let current = fan_name_by_value(snap.fan_mode);
+        let (client, fan_mode_val) = query_daemon(daemon_slot, DaemonClient::fan_mode)?;
+        let current = fan_name_by_value(fan_mode_val);
         let next = match current
             .and_then(|name| FAN_CYCLE_ORDER.iter().position(|entry| *entry == name))
         {
             Some(idx) => FAN_CYCLE_ORDER[(idx + 1) % FAN_CYCLE_ORDER.len()],
             None => FAN_CYCLE_ORDER[0],
         };
-        let _ = client.set_fan_mode(next).map_err(|e| e.message)?;
+        let _ = client.set_fan_mode(next).map_err(|e| {
+            reset_daemon_client(daemon_slot);
+            e.message
+        })?;
         let label = fan_label_by_name(next);
         if osd_enabled {
-            send_osd_best_effort(state, "风扇模式", label, "weather-windy", osd_timeout_ms);
+            send_osd_best_effort(
+                state,
+                osd_conn,
+                "风扇模式",
+                label,
+                "speedometer",
+                osd_timeout_ms,
+            );
         }
+        notify_hardware_changed(hooks);
         return Ok(format!("风扇模式已切换为 {label}"));
     }
 
     if let Some(mode) = action.strip_prefix("set-fan:") {
-        let _ = client.set_fan_mode(mode).map_err(|e| e.message)?;
+        let client = get_or_connect_daemon(daemon_slot)?;
+        let _ = client.set_fan_mode(mode).map_err(|e| {
+            reset_daemon_client(daemon_slot);
+            e.message
+        })?;
         let label = fan_label_by_name(mode);
         if osd_enabled {
-            send_osd_best_effort(state, "风扇模式", label, "weather-windy", osd_timeout_ms);
+            send_osd_best_effort(
+                state,
+                osd_conn,
+                "风扇模式",
+                label,
+                "speedometer",
+                osd_timeout_ms,
+            );
         }
+        notify_hardware_changed(hooks);
         return Ok(format!("风扇模式已切换为 {label}"));
     }
 
@@ -1002,7 +1136,7 @@ fn execute_live_action(
         action,
         "toggle-kbd-backlight" | "kbd-brightness-up" | "kbd-brightness-down"
     ) {
-        let kbd = client.keyboard().map_err(|e| e.message)?;
+        let (client, kbd) = query_daemon(daemon_slot, DaemonClient::keyboard)?;
         if !kbd.available || !kbd.writable {
             let reason = kbd
                 .reason
@@ -1020,37 +1154,48 @@ fn execute_live_action(
                         st.last_kbd_brightness.max(KBD_BRIGHTNESS_STEP)
                     }
                 };
-                client.set_keyboard_mode("static").map_err(|e| e.message)?;
+                client.set_keyboard_mode("static").map_err(|e| {
+                    reset_daemon_client(daemon_slot);
+                    e.message
+                })?;
                 if kbd.brightness == 0 {
-                    client
-                        .set_keyboard_brightness(restore)
-                        .map_err(|e| e.message)?;
+                    client.set_keyboard_brightness(restore).map_err(|e| {
+                        reset_daemon_client(daemon_slot);
+                        e.message
+                    })?;
                 }
                 let body = format!("已开启（{restore}%）");
                 if osd_enabled {
                     send_osd_best_effort(
                         state,
+                        osd_conn,
                         "键盘背光",
                         &body,
-                        "keyboard-brightness",
+                        "input-keyboard-brightness",
                         osd_timeout_ms,
                     );
                 }
+                notify_hardware_changed(hooks);
                 return Ok(format!("键盘背光：{body}"));
             } else {
                 if kbd.brightness > 0 {
                     state.lock().unwrap().last_kbd_brightness = kbd.brightness;
                 }
-                client.set_keyboard_mode("off").map_err(|e| e.message)?;
+                client.set_keyboard_mode("off").map_err(|e| {
+                    reset_daemon_client(daemon_slot);
+                    e.message
+                })?;
                 if osd_enabled {
                     send_osd_best_effort(
                         state,
+                        osd_conn,
                         "键盘背光",
                         "已关闭",
-                        "keyboard-brightness",
+                        "input-keyboard-brightness",
                         osd_timeout_ms,
                     );
                 }
+                notify_hardware_changed(hooks);
                 return Ok("键盘背光：已关闭".into());
             }
         }
@@ -1065,26 +1210,38 @@ fn execute_live_action(
             state.lock().unwrap().last_kbd_brightness = target;
         }
         if target == 0 {
-            client.set_keyboard_brightness(0).map_err(|e| e.message)?;
-            client.set_keyboard_mode("off").map_err(|e| e.message)?;
+            client.set_keyboard_brightness(0).map_err(|e| {
+                reset_daemon_client(daemon_slot);
+                e.message
+            })?;
+            client.set_keyboard_mode("off").map_err(|e| {
+                reset_daemon_client(daemon_slot);
+                e.message
+            })?;
         } else {
             if kbd.mode == "off" {
-                client.set_keyboard_mode("static").map_err(|e| e.message)?;
+                client.set_keyboard_mode("static").map_err(|e| {
+                    reset_daemon_client(daemon_slot);
+                    e.message
+                })?;
             }
-            client
-                .set_keyboard_brightness(target)
-                .map_err(|e| e.message)?;
+            client.set_keyboard_brightness(target).map_err(|e| {
+                reset_daemon_client(daemon_slot);
+                e.message
+            })?;
         }
         let body = format!("{target}%");
         if osd_enabled {
             send_osd_best_effort(
                 state,
+                osd_conn,
                 "键盘背光亮度",
                 &body,
-                "keyboard-brightness",
+                "input-keyboard-brightness",
                 osd_timeout_ms,
             );
         }
+        notify_hardware_changed(hooks);
         return Ok(format!("键盘背光亮度：{target}%"));
     }
 
@@ -1097,28 +1254,108 @@ fn notify_perf_changed(hooks: &Arc<RwLock<ShellHooks>>, value: u8) {
     }
 }
 
-fn send_osd_best_effort(
+fn notify_hardware_changed(hooks: &Arc<RwLock<ShellHooks>>) {
+    if let Ok(guard) = hooks.read() {
+        (guard.on_hardware_changed)();
+    }
+}
+
+fn perf_icon_by_name(name: &str) -> &'static str {
+    match name {
+        "quiet" | "pwrsaving" => "battery-profile-powersave",
+        "entertainment" => "battery-profile-balanced",
+        "performance" | "mode4" => "battery-profile-performance",
+        _ => "preferences-system-power-management",
+    }
+}
+
+/// Only reuse `replaces_id` while the previous notification is still likely on
+/// screen. On KDE Plasma (bug #513275), passing an already-expired `replaces_id`
+/// silently fails to display a new popup.
+fn effective_replaces_id(
+    replaces_id: u32,
+    last_sent: Option<Instant>,
+    now: Instant,
+    timeout_ms: i32,
+) -> u32 {
+    if replaces_id == 0 {
+        return 0;
+    }
+    let Some(sent_at) = last_sent else {
+        return 0;
+    };
+    let window = if timeout_ms > 0 {
+        Duration::from_millis((timeout_ms as u64).saturating_sub(300))
+    } else {
+        Duration::from_millis(1_500)
+    };
+    if !window.is_zero() && now.duration_since(sent_at) < window {
+        replaces_id
+    } else {
+        0
+    }
+}
+
+fn format_kde_osd_text(summary: &str, body: &str) -> String {
+    if body.is_empty() {
+        summary.to_string()
+    } else if summary == "Clevo 控制中心" {
+        body.replace('\n', " · ")
+    } else {
+        format!("{summary}：{body}")
+    }
+}
+
+fn get_or_connect_session(
+    slot: &Arc<Mutex<Option<zbus::blocking::Connection>>>,
+) -> Result<zbus::blocking::Connection, zbus::Error> {
+    if let Ok(guard) = slot.lock() {
+        if let Some(conn) = guard.as_ref() {
+            return Ok(conn.clone());
+        }
+    }
+    let conn = zbus::blocking::connection::Builder::session()?
+        .method_timeout(Duration::from_secs(2))
+        .build()?;
+    if let Ok(mut guard) = slot.lock() {
+        *guard = Some(conn.clone());
+    }
+    Ok(conn)
+}
+
+fn try_kde_osd(conn: &zbus::blocking::Connection, icon: &str, text: &str) -> bool {
+    let Ok(proxy) = zbus::blocking::proxy::Builder::<zbus::blocking::Proxy<'_>>::new(conn)
+        .destination(KDE_OSD_BUS_NAME)
+        .and_then(|b| b.path(KDE_OSD_PATH))
+        .and_then(|b| b.interface(KDE_OSD_INTERFACE))
+        .map(|b| b.cache_properties(zbus::proxy::CacheProperties::No))
+        .and_then(|b| b.build())
+    else {
+        return false;
+    };
+    proxy.call_method("showText", &(icon, text)).is_ok()
+}
+
+fn send_xdg_notification(
+    conn: &zbus::blocking::Connection,
     state: &Arc<Mutex<ActionRuntimeState>>,
     summary: &str,
     body: &str,
     icon: &str,
     timeout_ms: i32,
-) {
-    let replaces_id = state.lock().map(|s| s.osd_replaces_id).unwrap_or(0);
-    let Ok(builder) = zbus::blocking::connection::Builder::session() else {
-        return;
-    };
-    let Ok(conn) = builder.method_timeout(Duration::from_secs(2)).build() else {
-        return;
-    };
-    let Ok(proxy) = zbus::blocking::Proxy::new(
-        &conn,
-        NOTIFICATIONS_BUS_NAME,
-        NOTIFICATIONS_PATH,
-        NOTIFICATIONS_INTERFACE,
-    ) else {
-        return;
-    };
+) -> Result<(), zbus::Error> {
+    let now = Instant::now();
+    let replaces_id = state
+        .lock()
+        .map(|s| effective_replaces_id(s.osd_replaces_id, s.osd_last_sent, now, timeout_ms))
+        .unwrap_or(0);
+    let proxy: zbus::blocking::Proxy<'_> =
+        zbus::blocking::proxy::Builder::<zbus::blocking::Proxy<'_>>::new(conn)
+            .destination(NOTIFICATIONS_BUS_NAME)?
+            .path(NOTIFICATIONS_PATH)?
+            .interface(NOTIFICATIONS_INTERFACE)?
+            .cache_properties(zbus::proxy::CacheProperties::No)
+            .build()?;
     let actions: Vec<&str> = Vec::new();
     let mut hints: HashMap<&str, Value<'_>> = HashMap::new();
     hints.insert("transient", Value::Bool(true));
@@ -1128,7 +1365,7 @@ fn send_osd_best_effort(
         "x-canonical-private-synchronous",
         Value::Str("clevo-cc-osd".into()),
     );
-    if let Ok(reply) = proxy.call_method(
+    let reply = proxy.call_method(
         "Notify",
         &(
             "Clevo Control Center",
@@ -1140,10 +1377,50 @@ fn send_osd_best_effort(
             hints,
             timeout_ms,
         ),
-    ) {
-        if let Ok(id) = reply.body().deserialize::<u32>() {
-            if let Ok(mut st) = state.lock() {
-                st.osd_replaces_id = id;
+    )?;
+    if let Ok(id) = reply.body().deserialize::<u32>() {
+        if let Ok(mut st) = state.lock() {
+            st.osd_replaces_id = id;
+            st.osd_last_sent = Some(Instant::now());
+        }
+    }
+    Ok(())
+}
+
+fn send_osd_best_effort(
+    state: &Arc<Mutex<ActionRuntimeState>>,
+    osd_conn: &Arc<Mutex<Option<zbus::blocking::Connection>>>,
+    summary: &str,
+    body: &str,
+    icon: &str,
+    timeout_ms: i32,
+) {
+    let kde_text = format_kde_osd_text(summary, body);
+    for attempt in 0..2 {
+        let conn = match get_or_connect_session(osd_conn) {
+            Ok(conn) => conn,
+            Err(err) => {
+                if attempt == 1 {
+                    eprintln!("hotkeys: session D-Bus unavailable for OSD: {err}");
+                }
+                return;
+            }
+        };
+        // Prefer KDE Plasma's native centered OSD overlay when available: it
+        // replaces instantaneously, works over fullscreen apps, and avoids
+        // notification history clutter.
+        if try_kde_osd(&conn, icon, &kde_text) {
+            return;
+        }
+        match send_xdg_notification(&conn, state, summary, body, icon, timeout_ms) {
+            Ok(()) => return,
+            Err(err) => {
+                if let Ok(mut guard) = osd_conn.lock() {
+                    *guard = None;
+                }
+                if attempt == 1 {
+                    eprintln!("hotkeys: could not deliver OSD notification: {err}");
+                }
             }
         }
     }
@@ -1178,7 +1455,7 @@ fn perf_label_by_name(name: &str) -> &'static str {
     match name {
         "quiet" => "静音",
         "pwrsaving" => "节能",
-        "entertainment" => "娱乐 / 均衡",
+        "entertainment" => "娱乐",
         "performance" => "性能",
         "mode4" => "增强（EC Mode 4）",
         _ => "未知",
@@ -1710,5 +1987,34 @@ mod tests {
         write_config_atomic(&path, &cfg).unwrap();
         assert_eq!(load_or_default(&path), cfg);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn replaces_id_resets_after_expiry_to_avoid_silent_kde_drop() {
+        let t0 = Instant::now();
+        // Rapid press within 2000ms timeout reuses the existing popup in place.
+        assert_eq!(
+            effective_replaces_id(7, Some(t0), t0 + Duration::from_millis(500), 2000),
+            7
+        );
+        // Once the popup has likely expired, reset to 0 so KDE spawns a fresh popup.
+        assert_eq!(
+            effective_replaces_id(7, Some(t0), t0 + Duration::from_millis(1800), 2000),
+            0
+        );
+        assert_eq!(effective_replaces_id(0, Some(t0), t0, 2000), 0);
+        assert_eq!(effective_replaces_id(7, None, t0, 2000), 0);
+    }
+
+    #[test]
+    fn kde_osd_text_is_concise() {
+        assert_eq!(format_kde_osd_text("性能模式", "性能"), "性能模式：性能");
+        assert_eq!(
+            format_kde_osd_text("性能模式", perf_label_by_name("entertainment")),
+            "性能模式：娱乐"
+        );
+        assert_eq!(perf_label_by_name("entertainment"), perf_label_by_value(3));
+        assert_eq!(format_kde_osd_text("性能模式", ""), "性能模式");
+        assert_eq!(format_kde_osd_text("Clevo 控制中心", "A\nB"), "A · B");
     }
 }

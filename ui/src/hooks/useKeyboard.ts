@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { subscribeHardwareChanged } from "../api/bridge";
 import { getKeyboard, type KeyboardState } from "../api/daemon";
 
 /**
@@ -33,11 +34,21 @@ export function useKeyboard(active: boolean, pollMs = 0) {
       }
       return;
     }
+    let activeSub = true;
+    let release: (() => void) | null = null;
+    void subscribeHardwareChanged(() => {
+      if (activeSub) void refresh();
+    }).then((unsub) => {
+      if (activeSub) release = unsub;
+      else unsub();
+    });
     void refresh();
     if (pollMs > 0) {
       timer.current = window.setInterval(() => void refresh(), pollMs);
     }
     return () => {
+      activeSub = false;
+      release?.();
       if (timer.current !== null) {
         window.clearInterval(timer.current);
         timer.current = null;

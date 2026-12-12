@@ -5,10 +5,11 @@
 // Tauri as the fallback) and the window-control mapping.
 
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { invokeBridge, isElectron, isWindowVisible, windowBridge } from "./bridge";
+import { invokeBridge, isElectron, isWindowVisible, subscribeHardwareChanged, windowBridge } from "./bridge";
 
 const tauriInvoke = vi.hoisted(() => vi.fn());
 const isTauri = vi.hoisted(() => vi.fn());
+const tauriListen = vi.hoisted(() => vi.fn());
 const tauriWindow = vi.hoisted(() => ({
   minimize: vi.fn(),
   setFullscreen: vi.fn(),
@@ -22,6 +23,7 @@ const tauriWindow = vi.hoisted(() => ({
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: tauriInvoke, isTauri }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: tauriListen }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => tauriWindow,
   LogicalSize: class {
@@ -44,12 +46,14 @@ function installElectron() {
     close: vi.fn(),
     onResized: vi.fn(),
   };
+  const onHardwareChanged = vi.fn().mockReturnValue(vi.fn());
   (window as unknown as { __CLEVO_ELECTRON__?: unknown }).__CLEVO_ELECTRON__ = {
     invoke,
     window: win,
+    onHardwareChanged,
     quit: vi.fn(),
   };
-  return { invoke, win };
+  return { invoke, win, onHardwareChanged };
 }
 
 function removeElectron() {
@@ -147,5 +151,43 @@ describe("isWindowVisible", () => {
   it("does not assume the window is visible if the native query fails", async () => {
     tauriWindow.isVisible.mockRejectedValue(new Error("window unavailable"));
     await expect(isWindowVisible()).resolves.toBe(false);
+  });
+});
+
+describe("subscribeHardwareChanged", () => {
+  beforeEach(() => {
+    removeElectron();
+    tauriListen.mockReset();
+    isTauri.mockReset();
+  });
+  afterEach(removeElectron);
+
+  it("subscribes via the Electron preload bridge when available", async () => {
+    const { onHardwareChanged } = installElectron();
+    const unsub = vi.fn();
+    onHardwareChanged.mockReturnValue(unsub);
+    const handler = vi.fn();
+
+    const release = await subscribeHardwareChanged(handler);
+    expect(onHardwareChanged).toHaveBeenCalledWith(handler);
+    expect(tauriListen).not.toHaveBeenCalled();
+    release();
+    expect(unsub).toHaveBeenCalled();
+  });
+
+  it("subscribes via Tauri events when running under Tauri", async () => {
+    isTauri.mockReturnValue(true);
+    const unsub = vi.fn();
+    tauriListen.mockImplementation((_name: string, cb: () => void) => {
+      cb();
+      return Promise.resolve(unsub);
+    });
+    const handler = vi.fn();
+
+    const release = await subscribeHardwareChanged(handler);
+    expect(tauriListen).toHaveBeenCalledWith("clevo:hardware-changed", expect.any(Function));
+    expect(handler).toHaveBeenCalledTimes(1);
+    release();
+    expect(unsub).toHaveBeenCalled();
   });
 });
