@@ -188,7 +188,7 @@ optional unsupported features are skipped. The default mock backend stays offlin
 
 ## Notes
 
-Built with Opencode + Deepseek-V4.1-Flash.
+Built with Deepseek-V4.1-Flash + GPT + Gemini.
 
 ## License
 

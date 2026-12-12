@@ -158,7 +158,7 @@ UI 的「电源与电池」页左侧显示外接电源与桌面模式，右侧�
 
 ## 补充
 
-项目使用 Opencode + Deepseek-V4.1-Flash 完成
+项目使用 Deepseek-V4.1-Flash + GPT + Gemini 完成
 
 ## 许可证
 
