@@ -27,6 +27,16 @@ pub enum DbusError {
     Decode(String),
 }
 
+impl DbusError {
+    /// Whether the daemon explicitly reported that a feature is unsupported.
+    pub fn is_not_supported(&self) -> bool {
+        matches!(
+            self,
+            Self::Rejected(detail) if detail.starts_with("org.freedesktop.DBus.Error.NotSupported")
+        )
+    }
+}
+
 impl std::fmt::Display for DbusError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -218,6 +228,23 @@ impl DbusClient {
             .deserialize()
             .map_err(|e| DbusError::Decode(e.to_string()))?;
         serde_json::from_str(&json).map_err(|e| DbusError::Decode(e.to_string()))
+    }
+
+    /// Read the active graphics MUX status from the daemon without writing.
+    pub fn mux_status(&self) -> Result<clevo_transport::MuxStatus, DbusError> {
+        let proxy = self.proxy(DBUS_INTERFACE)?;
+        let reply = proxy
+            .call_method("GetMuxStatus", &())
+            .map_err(|e| classify(&e))?;
+        let (current_mode, supported_mask, requested_mode): (u8, u8, u8) = reply
+            .body()
+            .deserialize()
+            .map_err(|e| DbusError::Decode(e.to_string()))?;
+        Ok(clevo_transport::MuxStatus {
+            current_mode,
+            supported_mask,
+            requested_mode,
+        })
     }
 
     /// Read the standard battery and desktop power interfaces.

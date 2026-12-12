@@ -36,12 +36,12 @@ clevo-cc --transport dbus --dbus-session doctor
 
 - 内核版本、`CONFIG_ACPI` 和匹配的内核头文件。
 - DMI 厂商、产品与主板名称；CLV0001 的 `_STA` 状态。
-- 模块、平台驱动绑定、模式属性和 hwmon 风扇输入。
+- 模块、平台驱动绑定、模式属性、EC H2RAM 状态寄存器（`ec_perf_reg`）、显卡模式（`mux_status` / `mux_mode`）和 hwmon 风扇输入。
 - acpi_call 接口；直接访问时读取风扇状态、曲线和 AppSettings/GCMD 能力。
 - RGB15 sysfs 与 ITE `048d:8910` hidraw 设备，读取探测信息而不打开 HID 控制器。
-- 电池容量、状态、健康度、标准充电阈值，以及 platform_profile 接口。
+- 电池容量、状态、健康度、标准充电阈值、原生 FlexiCharger（`/sys/devices/platform/CLV0001:00/flexicharger` 及 ACPI 电池路径绑定），以及新式 `/sys/class/platform-profile` provider 与旧式 `/sys/firmware/acpi/platform_profile*` 接口。
 - 当前进程的 UID/GID/组、有效访问权限及安装器 udev 规则。
-- D-Bus 连接、服务名称所有者、守护进程缓存状态、能力及键盘可用性。
+- D-Bus 连接、服务名称所有者、守护进程缓存状态、能力、键盘可用性、显卡 MUX（`daemon.mux`）及电源子系统（`daemon.power`）。
 - systemd 单元、D-Bus/PolicyKit 文件，以及配置目录、TOML 类型和 schema 兼容性。
 
 配置检查复用 `clevod` 的解析器；旧 schema 的迁移只发生在内存中。
@@ -54,19 +54,14 @@ D-Bus 检查先查询现有名称所有者，并固定到该实例的唯一名�
 它不调用 `Poll`，所以缓存未知或陈旧时会警告；能力读取可能触发只读固件查询。
 acpi_call 为发送只读查询会写入 `/proc/acpi/call` 的请求接口，且不会发送设置命令。
 
-电源检查目前读取标准 `power_supply` 阈值节点和旧式
-`/sys/firmware/acpi/platform_profile*`。它不检查原生 FlexiCharger，也不枚举新式
-`/sys/class/platform-profile` provider；这些标准节点缺失而显示 `Skip`，不能据此
-认定充电控制或桌面模式不可用。查看 daemon 实际发现的后端与当前状态：
+电源检查同时覆盖标准 `power_supply` 阈值节点、原生 `flexicharger`（按守护进程同一套校验逻辑核对开关、窗口、允许档位以及与 `/sys/class/power_supply/BAT*` 的 ACPI 路径绑定）、新式 `/sys/class/platform-profile` 多 provider 枚举（优先识别 `clevo-cc` provider；未找到时回退检查旧式 `/sys/firmware/acpi/platform_profile*` 并提示），以及 D-Bus 侧的 `daemon.power`。显卡 MUX 检查同时覆盖驱动节点 `driver.mux_status` / `driver.mux_mode`（只读探测与切换解锁状态）和 D-Bus 侧的 `daemon.mux`。如需查看完整的结构化电源快照，也可运行：
 
 ```bash
 clevo-cc --transport dbus power status --json
-# 仅在该原生节点存在时：
-cat /sys/devices/platform/CLV0001:00/flexicharger
 ```
 
 原生档位、PolicyKit 拒绝、阈值验收及 UI/KDE 状态差异见 [power.md](power.md)。
-doctor 不做写入测试，因此报告通过不等于已验证阈值的实际停止/恢复行为。
+doctor 不做写入测试，因此报告通过不等于已验证阈值的实际停止/恢复行为或 MUX 重启后生效。
 
 ## 结果与退出码
 

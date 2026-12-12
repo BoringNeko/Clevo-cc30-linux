@@ -55,6 +55,27 @@ pub enum MuxMode {
     Hybrid = 3,
 }
 
+impl MuxMode {
+    /// Convert a raw firmware MUX mode value (`1..=3`) into a [`MuxMode`].
+    pub fn from_u8(value: u8) -> Option<Self> {
+        match value {
+            1 => Some(Self::Integrated),
+            2 => Some(Self::Discrete),
+            3 => Some(Self::Hybrid),
+            _ => None,
+        }
+    }
+
+    /// Canonical name for this MUX mode.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Integrated => "integrated",
+            Self::Discrete => "discrete",
+            Self::Hybrid => "hybrid",
+        }
+    }
+}
+
 /// One snapshot of the kernel driver's MUX interface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MuxStatus {
@@ -64,6 +85,37 @@ pub struct MuxStatus {
     pub supported_mask: u8,
     /// Last submitted mode since driver bind, or 0 if unknown.
     pub requested_mode: u8,
+}
+
+impl MuxStatus {
+    /// List the supported modes decoded from `supported_mask` in ascending order.
+    pub fn supported_modes(&self) -> Vec<MuxMode> {
+        [MuxMode::Integrated, MuxMode::Discrete, MuxMode::Hybrid]
+            .into_iter()
+            .filter(|mode| (self.supported_mask & (1 << (*mode as u8 - 1))) != 0)
+            .collect()
+    }
+}
+
+/// Parse the kernel driver's `mux_status` sysfs output (e.g. `"3 6 0\n"`).
+pub fn parse_mux_status_text(text: &str) -> Option<MuxStatus> {
+    let mut fields = text.split_whitespace();
+    let mut read_byte = || fields.next().and_then(|field| field.parse::<u8>().ok());
+    let current_mode = read_byte()?;
+    let supported_mask = read_byte()?;
+    let requested_mode = read_byte()?;
+    if !(1..=3).contains(&current_mode)
+        || !(1..=0x07).contains(&supported_mask)
+        || requested_mode > 3
+        || fields.next().is_some()
+    {
+        return None;
+    }
+    Some(MuxStatus {
+        current_mode,
+        supported_mask,
+        requested_mode,
+    })
 }
 
 /// Snapshot of the EC performance register (`EC_RAM[0x01D9]`) read via H2RAM.

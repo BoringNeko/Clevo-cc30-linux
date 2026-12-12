@@ -6,12 +6,103 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+/// Parsed read-only snapshot of the kernel driver's `flexicharger` attribute.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlexiChargerInfo {
+    /// ACPI battery path reported by the driver (e.g. `\_SB_.BAT0`).
+    pub battery: String,
+    /// Whether FlexiCharger threshold enforcement is enabled.
+    pub enabled: bool,
+    /// Current charge start threshold percentage.
+    pub start: u8,
+    /// Current charge stop threshold percentage.
+    pub end: u8,
+    /// Allowed start threshold percentages advertised by firmware.
+    pub start_values: Vec<u8>,
+    /// Allowed stop threshold percentages advertised by firmware.
+    pub end_values: Vec<u8>,
+}
+
+impl FlexiChargerInfo {
+    /// Return whether a `/sys/class/power_supply/<BAT>` directory matches this ACPI battery path.
+    pub fn matches_battery(&self, path: &Path) -> bool {
+        ["device/path", "device/firmware_node/path"]
+            .iter()
+            .any(|name| {
+                fs::read_to_string(path.join(name)).is_ok_and(|value| value.trim() == self.battery)
+            })
+    }
+}
+
+/// Parse the kernel driver's `flexicharger` sysfs text using the daemon's strict validation rules.
+pub fn parse_flexicharger(text: &str) -> Result<FlexiChargerInfo, String> {
+    let mut fields = BTreeMap::new();
+    for line in text.lines() {
+        let (key, value) = line.split_once('=').ok_or("malformed FlexiCharger field")?;
+        if fields.insert(key, value).is_some() {
+            return Err("duplicate FlexiCharger field".into());
+        }
+    }
+    let get = |key| {
+        fields
+            .get(key)
+            .copied()
+            .ok_or_else(|| format!("missing FlexiCharger {key}"))
+    };
+    let percent = |key| {
+        get(key)?
+            .parse::<u8>()
+            .map_err(|_| format!("invalid FlexiCharger {key}"))
+    };
+    let values = |key| -> Result<Vec<u8>, String> {
+        let parsed = get(key)?
+            .split_whitespace()
+            .map(|value| value.parse::<u8>())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| format!("invalid FlexiCharger {key}"))?;
+        if parsed.is_empty()
+            || parsed.len() > 16
+            || parsed.iter().any(|value| *value == 0 || *value > 100)
+            || parsed.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err(format!("invalid FlexiCharger {key}"));
+        }
+        Ok(parsed)
+    };
+    let enabled = match get("enabled")? {
+        "0" => false,
+        "1" => true,
+        _ => return Err("invalid FlexiCharger enabled".into()),
+    };
+    let start = percent("start")?;
+    let end = percent("end")?;
+    let start_values = values("start_values")?;
+    let end_values = values("end_values")?;
+    let battery = get("battery")?.to_string();
+    if fields.len() != 6
+        || !battery.starts_with('\\')
+        || start >= end
+        || !start_values.contains(&start)
+        || !end_values.contains(&end)
+    {
+        return Err("invalid FlexiCharger state or battery identity".into());
+    }
+    Ok(FlexiChargerInfo {
+        battery,
+        enabled,
+        start,
+        end,
+        start_values,
+        end_values,
+    })
+}
+
 pub(super) struct NativeCharge {
     pub path: PathBuf,
     pub thresholds: ChargeThresholds,
     pub start_values: Vec<u8>,
     pub end_values: Vec<u8>,
-    battery: String,
+    info: FlexiChargerInfo,
 }
 
 impl NativeCharge {
@@ -31,76 +122,22 @@ impl NativeCharge {
     }
 
     fn parse(path: PathBuf, text: &str) -> Result<Self, String> {
-        let mut fields = BTreeMap::new();
-        for line in text.lines() {
-            let (key, value) = line.split_once('=').ok_or("malformed FlexiCharger field")?;
-            if fields.insert(key, value).is_some() {
-                return Err("duplicate FlexiCharger field".into());
-            }
-        }
-        let get = |key| {
-            fields
-                .get(key)
-                .copied()
-                .ok_or_else(|| format!("missing FlexiCharger {key}"))
-        };
-        let percent = |key| {
-            get(key)?
-                .parse::<u8>()
-                .map_err(|_| format!("invalid FlexiCharger {key}"))
-        };
-        let values = |key| -> Result<Vec<u8>, String> {
-            let parsed = get(key)?
-                .split_whitespace()
-                .map(|value| value.parse::<u8>())
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(|_| format!("invalid FlexiCharger {key}"))?;
-            if parsed.is_empty()
-                || parsed.len() > 16
-                || parsed.iter().any(|value| *value == 0 || *value > 100)
-                || parsed.windows(2).any(|pair| pair[0] >= pair[1])
-            {
-                return Err(format!("invalid FlexiCharger {key}"));
-            }
-            Ok(parsed)
-        };
-        let enabled = match get("enabled")? {
-            "0" => false,
-            "1" => true,
-            _ => return Err("invalid FlexiCharger enabled".into()),
-        };
-        let start = percent("start")?;
-        let end = percent("end")?;
-        let start_values = values("start_values")?;
-        let end_values = values("end_values")?;
-        let battery = get("battery")?.to_string();
-        if fields.len() != 6
-            || !battery.starts_with('\\')
-            || start >= end
-            || !start_values.contains(&start)
-            || !end_values.contains(&end)
-        {
-            return Err("invalid FlexiCharger state or battery identity".into());
-        }
+        let info = parse_flexicharger(text)?;
         Ok(Self {
             path,
-            battery,
             thresholds: ChargeThresholds {
-                enabled: Some(enabled),
-                start: Some(start),
-                end,
+                enabled: Some(info.enabled),
+                start: Some(info.start),
+                end: info.end,
             },
-            start_values,
-            end_values,
+            start_values: info.start_values.clone(),
+            end_values: info.end_values.clone(),
+            info,
         })
     }
 
     pub fn matches_battery(&self, path: &Path) -> bool {
-        ["device/path", "device/firmware_node/path"]
-            .iter()
-            .any(|name| {
-                fs::read_to_string(path.join(name)).is_ok_and(|value| value.trim() == self.battery)
-            })
+        self.info.matches_battery(path)
     }
 
     pub fn control(&self) -> ChargeControl {

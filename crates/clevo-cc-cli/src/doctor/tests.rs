@@ -65,8 +65,178 @@ fn optional_interfaces_are_skipped_and_rgb15_does_not_require_ite() {
         Status::Skip
     );
     assert_eq!(check(&report, "platform_profile").status, Status::Skip);
+    assert_eq!(check(&report, "power.flexicharger").status, Status::Skip);
     assert_eq!(check(&report, "driver.ec_perf_reg").status, Status::Skip);
+    assert_eq!(check(&report, "driver.mux_status").status, Status::Skip);
     assert_eq!(check(&report, "config.schema").status, Status::Skip);
+}
+
+#[test]
+fn doctor_reports_mux_status_and_write_unlock_state() {
+    let fixture = Fixture::new();
+    fixture.put("/sys/devices/platform/CLV0001:00/mux_status", "3 6 0\n");
+    let mut report = Report::new("Dbus");
+    fixture
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let status = check(&report, "driver.mux_status");
+    assert_eq!(status.status, Status::Pass);
+    assert!(status.detail.contains("current=hybrid (3)"));
+    assert!(status.detail.contains("supported=0x06 [discrete, hybrid]"));
+    assert!(status.detail.contains("requested=none (0)"));
+    let mode = check(&report, "driver.mux_mode");
+    assert_eq!(mode.status, Status::Skip);
+    assert!(mode
+        .suggestion
+        .as_deref()
+        .is_some_and(|s| s.contains("force_mux=1")));
+
+    fixture.put("/sys/devices/platform/CLV0001:00/mux_status", "3 6 2\n");
+    fixture.put("/sys/devices/platform/CLV0001:00/mux_mode", "");
+    let mut report = Report::new("Dbus");
+    fixture
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let status = check(&report, "driver.mux_status");
+    assert_eq!(status.status, Status::Pass);
+    assert!(status.detail.contains("requested=discrete (2)"));
+    assert_eq!(check(&report, "driver.mux_mode").status, Status::Pass);
+
+    fixture.put("/sys/devices/platform/CLV0001:00/mux_status", "9 0 0\n");
+    let mut report = Report::new("Dbus");
+    fixture
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    assert_eq!(check(&report, "driver.mux_status").status, Status::Warn);
+}
+
+#[test]
+fn doctor_reports_native_flexicharger_and_battery_binding() {
+    let fixture = Fixture::new();
+    fixture.put("/sys/class/power_supply/BAT0/type", "Battery\n");
+    fixture.put(
+        "/sys/class/power_supply/BAT0/device/firmware_node/path",
+        "\\_SB_.BAT0\n",
+    );
+    fixture.put(
+        "/sys/devices/platform/CLV0001:00/flexicharger",
+        "battery=\\_SB_.BAT0\nenabled=1\nstart=40\nend=80\nstart_values=40 50 60 70 80 95\nend_values=60 70 80 90 100\n",
+    );
+    let mut report = Report::new("Dbus");
+    fixture
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let fc = check(&report, "power.flexicharger");
+    assert_eq!(fc.status, Status::Pass);
+    assert!(fc.detail.contains("matched: BAT0"));
+    assert!(fc.detail.contains("enabled=true"));
+    assert!(fc.detail.contains("window=40-80%"));
+
+    // Unmatched ACPI battery path warns instead of silently claiming Pass.
+    fixture.put(
+        "/sys/class/power_supply/BAT0/device/firmware_node/path",
+        "\\_SB_.BAT1\n",
+    );
+    let mut report = Report::new("Dbus");
+    fixture
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let fc = check(&report, "power.flexicharger");
+    assert_eq!(fc.status, Status::Warn);
+    assert!(fc.detail.contains("no matching power_supply battery"));
+
+    // Malformed flexicharger text warns clearly.
+    fixture.put(
+        "/sys/devices/platform/CLV0001:00/flexicharger",
+        "battery=\\_SB_.BAT0\nenabled=1\nstart=90\nend=80\nstart_values=40 90\nend_values=80 100\n",
+    );
+    let mut report = Report::new("Dbus");
+    fixture
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    assert_eq!(check(&report, "power.flexicharger").status, Status::Warn);
+}
+
+#[test]
+fn doctor_enumerates_class_platform_profile_and_falls_back_to_legacy() {
+    let fixture = Fixture::new();
+    fixture.put(
+        "/sys/class/platform-profile/platform-profile-0/name",
+        "acpi-tad\n",
+    );
+    fixture.put(
+        "/sys/class/platform-profile/platform-profile-0/profile",
+        "balanced\n",
+    );
+    fixture.put(
+        "/sys/class/platform-profile/platform-profile-1/name",
+        "clevo-cc\n",
+    );
+    fixture.put(
+        "/sys/class/platform-profile/platform-profile-1/profile",
+        "performance\n",
+    );
+    fixture.put(
+        "/sys/class/platform-profile/platform-profile-1/choices",
+        "low-power quiet balanced performance\n",
+    );
+    let mut report = Report::new("Dbus");
+    fixture
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let providers = check(&report, "platform_profile.providers");
+    assert_eq!(providers.status, Status::Pass);
+    assert!(providers.detail.contains("clevo-cc at platform-profile-1"));
+    assert!(providers.detail.contains("platform-profile-0=acpi-tad"));
+    let profile = check(&report, "platform_profile");
+    assert_eq!(profile.status, Status::Pass);
+    assert!(profile.detail.contains("platform-profile-1/profile"));
+    assert!(profile.detail.contains("performance"));
+    let choices = check(&report, "platform_profile_choices");
+    assert_eq!(choices.status, Status::Pass);
+    assert!(choices
+        .detail
+        .contains("low-power quiet balanced performance"));
+
+    // Non-clevo provider only: warns on providers and falls back to legacy check.
+    let other = Fixture::new();
+    other.put(
+        "/sys/class/platform-profile/platform-profile-0/name",
+        "acpi-tad\n",
+    );
+    other.put("/sys/firmware/acpi/platform_profile", "balanced\n");
+    other.put(
+        "/sys/firmware/acpi/platform_profile_choices",
+        "low-power balanced performance\n",
+    );
+    let mut report = Report::new("Dbus");
+    other
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let providers = check(&report, "platform_profile.providers");
+    assert_eq!(providers.status, Status::Warn);
+    assert!(providers.detail.contains("no clevo-cc provider"));
+    assert_eq!(check(&report, "platform_profile").status, Status::Pass);
+
+    // Legacy-only kernel with platform_profile_available=1.
+    let legacy = Fixture::new();
+    legacy.put(
+        "/sys/devices/platform/CLV0001:00/platform_profile_available",
+        "1\n",
+    );
+    legacy.put("/sys/firmware/acpi/platform_profile", "quiet\n");
+    legacy.put(
+        "/sys/firmware/acpi/platform_profile_choices",
+        "low-power quiet balanced performance\n",
+    );
+    let mut report = Report::new("Dbus");
+    legacy
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let profile = check(&report, "platform_profile");
+    assert_eq!(profile.status, Status::Pass);
+    assert!(profile.detail.contains("driver=clevo-cc"));
+    assert!(profile.detail.contains("quiet"));
 }
 
 #[test]

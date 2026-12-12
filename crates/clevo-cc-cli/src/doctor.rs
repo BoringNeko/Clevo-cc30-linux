@@ -339,6 +339,128 @@ fn probe_dbus(client: &DbusClient, selected: bool, report: &mut Report) {
         },
         Err(error) => report.add("daemon.keyboard", Status::Warn, error.to_string(), "Check CLI/daemon versions."),
     }
+    match client.mux_status() {
+        Ok(mux) => report.add("daemon.mux", Status::Pass, format_mux_status(mux), ""),
+        Err(error) if error.is_not_supported() => report.add(
+            "daemon.mux",
+            Status::Skip,
+            "graphics MUX is not supported by the active daemon backend",
+            "",
+        ),
+        Err(error) => report.add(
+            "daemon.mux",
+            Status::Warn,
+            error.to_string(),
+            "Check CLI/daemon versions and inspect journalctl -u clevod -b --no-pager.",
+        ),
+    }
+    match client.power() {
+        Ok(power) if !power.available => report.add(
+            "daemon.power",
+            Status::Skip,
+            "power subsystem is not enabled on this daemon instance",
+            "",
+        ),
+        Ok(power) => {
+            let status = if power.errors.is_empty() {
+                Status::Pass
+            } else {
+                Status::Warn
+            };
+            let suggestion = if power.errors.is_empty() {
+                ""
+            } else {
+                "Inspect `clevo-cc --transport dbus power status --json` and journalctl -u clevod -b for power read errors."
+            };
+            report.add(
+                "daemon.power",
+                status,
+                format_daemon_power(&power),
+                suggestion,
+            );
+        }
+        Err(error) => report.add(
+            "daemon.power",
+            Status::Warn,
+            error.to_string(),
+            "Check CLI/daemon versions and inspect journalctl -u clevod -b --no-pager.",
+        ),
+    }
+}
+
+fn format_mux_status(mux: clevo_transport::MuxStatus) -> String {
+    let current = clevo_transport::MuxMode::from_u8(mux.current_mode)
+        .map_or("unknown", clevo_transport::MuxMode::as_str);
+    let supported = mux
+        .supported_modes()
+        .into_iter()
+        .map(clevo_transport::MuxMode::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let requested = if mux.requested_mode == 0 {
+        "none (0)".to_string()
+    } else {
+        let name = clevo_transport::MuxMode::from_u8(mux.requested_mode)
+            .map_or("unknown", clevo_transport::MuxMode::as_str);
+        format!("{name} ({})", mux.requested_mode)
+    };
+    format!(
+        "current={current} ({}), supported=0x{:02x} [{supported}], requested={requested}",
+        mux.current_mode, mux.supported_mask
+    )
+}
+
+fn format_daemon_power(power: &clevod::power::PowerSnapshot) -> String {
+    let batteries = if power.batteries.is_empty() {
+        "none".to_string()
+    } else {
+        power
+            .batteries
+            .iter()
+            .map(|battery| {
+                let backend = battery
+                    .charge_control
+                    .as_ref()
+                    .map(|control| control.backend.as_str())
+                    .unwrap_or(if battery.end_supported {
+                        "standard"
+                    } else {
+                        "none"
+                    });
+                let window = match battery.thresholds {
+                    Some(thresholds) => {
+                        let mut parts = Vec::new();
+                        if let Some(enabled) = thresholds.enabled {
+                            parts.push(format!("enabled={enabled}"));
+                        }
+                        match thresholds.start {
+                            Some(start) => parts.push(format!("{start}-{}%", thresholds.end)),
+                            None => parts.push(format!("end={}%", thresholds.end)),
+                        }
+                        format!(" ({})", parts.join(", "))
+                    }
+                    None => String::new(),
+                };
+                format!("{}: {backend}{window}", battery.name)
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let profile = &power.platform_profile;
+    let profile_text = format!(
+        "current={}, driver={}, choices=[{}]",
+        profile.current.as_deref().unwrap_or("unknown"),
+        profile.driver.as_deref().unwrap_or("unknown"),
+        profile.choices.join(", ")
+    );
+    if power.errors.is_empty() {
+        format!("batteries=[{batteries}]; platform_profile=({profile_text})")
+    } else {
+        format!(
+            "batteries=[{batteries}]; platform_profile=({profile_text}); errors={:?}",
+            power.errors
+        )
+    }
 }
 
 struct System {
@@ -507,6 +629,7 @@ impl System {
             }
         }
         self.ec_perf_reg(report);
+        self.mux(report);
         let hwmon = self.entries(
             report,
             "driver.hwmon",
@@ -617,6 +740,57 @@ impl System {
                 Status::Warn,
                 format!("could not read {}: {err}", path.display()),
                 "Check read permissions on /sys/devices/platform/CLV0001:00/ec_perf_reg.",
+            ),
+        }
+    }
+
+    fn mux(&self, report: &mut Report) {
+        let status_path = self.path("/sys/devices/platform/CLV0001:00/mux_status");
+        match fs::read_to_string(&status_path) {
+            Ok(text) => match clevo_transport::parse_mux_status_text(&text) {
+                Some(mux) => {
+                    report.add("driver.mux_status", Status::Pass, format_mux_status(mux), "");
+                    let mode_path = self.path("/sys/devices/platform/CLV0001:00/mux_mode");
+                    if mode_path.exists() {
+                        report.add(
+                            "driver.mux_mode",
+                            Status::Pass,
+                            "/sys/devices/platform/CLV0001:00/mux_mode: switching enabled (root / clevod PolicyKit)",
+                            "",
+                        );
+                    } else {
+                        report.add(
+                            "driver.mux_mode",
+                            Status::Skip,
+                            "mux_mode not exposed (read-only MUX probe)",
+                            "MUX switching is enabled automatically on verified models; pass clevo_cc.force_mux=1 if you intentionally want to unlock switching on an unverified model.",
+                        );
+                    }
+                }
+                None => report.add(
+                    "driver.mux_status",
+                    Status::Warn,
+                    format!("malformed mux_status value: {:?}", text.trim()),
+                    "Inspect /sys/devices/platform/CLV0001:00/mux_status and journalctl -k -b.",
+                ),
+            },
+            Err(err)
+                if err.kind() == io::ErrorKind::NotFound
+                    || err.kind() == io::ErrorKind::Unsupported
+                    || err.raw_os_error() == Some(95) =>
+            {
+                report.add(
+                    "driver.mux_status",
+                    Status::Skip,
+                    "optional graphics MUX interface is not exposed by this driver/firmware",
+                    "",
+                )
+            }
+            Err(err) => report.add(
+                "driver.mux_status",
+                Status::Warn,
+                format!("could not read {}: {err}", status_path.display()),
+                "Check read permissions on /sys/devices/platform/CLV0001:00/mux_status and inspect journalctl -k -b.",
             ),
         }
     }
@@ -742,12 +916,16 @@ impl System {
     }
 
     fn power(&self, report: &mut Report) {
-        let mut batteries = 0;
+        let mut batteries = Vec::new();
         for device in self.entries(report, "power_supply", "/sys/class/power_supply") {
             match fs::read_to_string(device.join("type")) {
                 Ok(kind) if kind.trim() == "Battery" => {
-                    batteries += 1;
-                    let name = device.file_name().unwrap_or_default().to_string_lossy();
+                    let name = device
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    batteries.push((name.clone(), device));
                     for attr in [
                         "capacity",
                         "status",
@@ -767,7 +945,7 @@ impl System {
                 ),
             }
         }
-        if batteries == 0 {
+        if batteries.is_empty() {
             report.add(
                 "battery",
                 Status::Skip,
@@ -775,8 +953,239 @@ impl System {
                 "",
             );
         }
+        self.flexicharger(&batteries, report);
+        self.platform_profile(report);
+    }
+
+    fn flexicharger(&self, batteries: &[(String, PathBuf)], report: &mut Report) {
+        let display_path = "/sys/devices/platform/CLV0001:00/flexicharger";
+        let path = self.path(display_path);
+        match fs::read_to_string(&path) {
+            Ok(text) => match clevod::power::parse_flexicharger(&text) {
+                Ok(fc) => {
+                    let matched = batteries
+                        .iter()
+                        .filter(|(_, battery_path)| fc.matches_battery(battery_path))
+                        .map(|(name, _)| name.as_str())
+                        .collect::<Vec<_>>();
+                    let detail = format!(
+                        "battery={} ({}), enabled={}, window={}-{}%, allowed start={:?}, end={:?}",
+                        fc.battery,
+                        if matched.is_empty() {
+                            "no matching power_supply battery".to_string()
+                        } else {
+                            format!("matched: {}", matched.join(", "))
+                        },
+                        fc.enabled,
+                        fc.start,
+                        fc.end,
+                        fc.start_values,
+                        fc.end_values
+                    );
+                    if matched.is_empty() {
+                        report.add(
+                            "power.flexicharger",
+                            Status::Warn,
+                            detail,
+                            "Check /sys/class/power_supply/BAT*/device/path or device/firmware_node/path; clevod only binds FlexiCharger to a battery whose ACPI path matches.",
+                        );
+                    } else {
+                        report.add("power.flexicharger", Status::Pass, detail, "");
+                    }
+                }
+                Err(reason) => report.add(
+                    "power.flexicharger",
+                    Status::Warn,
+                    format!("malformed {display_path}: {reason}"),
+                    "Inspect /sys/devices/platform/CLV0001:00/flexicharger and journalctl -k -b.",
+                ),
+            },
+            Err(err) if err.kind() == io::ErrorKind::NotFound => report.add(
+                "power.flexicharger",
+                Status::Skip,
+                format!("{display_path}: not exposed by this driver"),
+                "",
+            ),
+            Err(err)
+                if err.kind() == io::ErrorKind::Unsupported || err.raw_os_error() == Some(95) =>
+            {
+                report.add(
+                    "power.flexicharger",
+                    Status::Skip,
+                    format!("{display_path}: firmware does not provide FlexiCharger (EOPNOTSUPP)"),
+                    "",
+                )
+            }
+            Err(err) => {
+                let suggestion = if err.kind() == io::ErrorKind::PermissionDenied {
+                    "Access denied. Prefer --transport dbus for hardware access, or run doctor with sudo when privileged read evidence is needed."
+                } else {
+                    "Inspect /sys/devices/platform/CLV0001:00/flexicharger and journalctl -k -b."
+                };
+                report.add(
+                    "power.flexicharger",
+                    Status::Warn,
+                    format!("{display_path}: {err}"),
+                    suggestion,
+                );
+            }
+        }
+    }
+
+    fn read_profile_attr(
+        &self,
+        report: &mut Report,
+        id: &str,
+        display_path: &str,
+        label: Option<&str>,
+        missing: Status,
+        missing_suggestion: &str,
+    ) {
+        let prefix = match label {
+            Some(label) => format!("{display_path} ({label})"),
+            None => display_path.to_string(),
+        };
+        match fs::read_to_string(self.path(display_path)) {
+            Ok(text) if !text.trim().is_empty() => {
+                report.add(id, Status::Pass, format!("{prefix}: {}", text.trim()), "");
+            }
+            Ok(_) => {
+                report.add(
+                    id,
+                    Status::Warn,
+                    format!("{prefix}: empty"),
+                    missing_suggestion,
+                );
+            }
+            Err(error) if error.raw_os_error() == Some(61) => {
+                report.add(
+                    id,
+                    Status::Warn,
+                    format!("{prefix}: no profile yet (ENODATA)"),
+                    "No performance mode has been written in this session and EC H2RAM readback is unavailable; writing any performance mode initializes it.",
+                );
+            }
+            Err(error) => {
+                let suggestion = if error.kind() == io::ErrorKind::PermissionDenied {
+                    "Access denied. Prefer --transport dbus for hardware access; check permissions if direct read evidence is needed."
+                } else {
+                    missing_suggestion
+                };
+                report.add(
+                    id,
+                    if error.kind() == io::ErrorKind::NotFound {
+                        missing
+                    } else {
+                        Status::Warn
+                    },
+                    format!("{prefix}: {error}"),
+                    suggestion,
+                );
+            }
+        }
+    }
+
+    fn platform_profile(&self, report: &mut Report) {
+        let class_dir = self.path("/sys/class/platform-profile");
+        match fs::read_dir(&class_dir) {
+            Ok(entries) => {
+                let mut paths = Vec::new();
+                for entry in entries {
+                    match entry {
+                        Ok(entry) => paths.push(entry.path()),
+                        Err(error) => report.add(
+                            "platform_profile.providers",
+                            Status::Warn,
+                            error.to_string(),
+                            "Check directory read permissions.",
+                        ),
+                    }
+                }
+                paths.sort();
+                let mut summaries = Vec::new();
+                let mut clevo_provider = None;
+                for entry_path in &paths {
+                    let entry_name = entry_path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    match fs::read_to_string(entry_path.join("name")) {
+                        Ok(name) if !name.trim().is_empty() => {
+                            let name = name.trim().to_string();
+                            if name == "clevo-cc" && clevo_provider.is_none() {
+                                clevo_provider = Some(entry_name.clone());
+                            }
+                            summaries.push(format!("{entry_name}={name}"));
+                        }
+                        Ok(_) => summaries.push(format!("{entry_name}=<empty>")),
+                        Err(_) => summaries.push(format!("{entry_name}=<unreadable>")),
+                    }
+                }
+                if let Some(entry_name) = clevo_provider {
+                    report.add(
+                        "platform_profile.providers",
+                        Status::Pass,
+                        format!(
+                            "/sys/class/platform-profile: clevo-cc at {entry_name} (providers: {})",
+                            summaries.join(", ")
+                        ),
+                        "",
+                    );
+                    self.read_profile_attr(
+                        report,
+                        "platform_profile",
+                        &format!("/sys/class/platform-profile/{entry_name}/profile"),
+                        Some("clevo-cc"),
+                        Status::Warn,
+                        "Check platform-profile sysfs readability and journalctl -k -b.",
+                    );
+                    self.read_profile_attr(
+                        report,
+                        "platform_profile_choices",
+                        &format!("/sys/class/platform-profile/{entry_name}/choices"),
+                        Some("clevo-cc"),
+                        Status::Warn,
+                        "Check platform-profile sysfs readability and journalctl -k -b.",
+                    );
+                    return;
+                }
+                if !summaries.is_empty() {
+                    report.add(
+                        "platform_profile.providers",
+                        Status::Warn,
+                        format!(
+                            "/sys/class/platform-profile: no clevo-cc provider (found: {})",
+                            summaries.join(", ")
+                        ),
+                        "clevod only operates on the clevo-cc platform_profile provider; check CONFIG_ACPI_PLATFORM_PROFILE and journalctl -k -b.",
+                    );
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => report.add(
+                "platform_profile.providers",
+                Status::Warn,
+                format!("/sys/class/platform-profile: {error}"),
+                "Check sysfs read permissions.",
+            ),
+        }
+
+        let driver_label = match fs::read_to_string(
+            self.path("/sys/devices/platform/CLV0001:00/platform_profile_available"),
+        ) {
+            Ok(text) if text.trim() == "1" => Some("driver=clevo-cc"),
+            _ => None,
+        };
         for attr in ["platform_profile", "platform_profile_choices"] {
-            self.read(report, attr, &format!("/sys/firmware/acpi/{attr}"), Status::Skip, "Optional desktop power-profile interface is not provided by this kernel/platform driver.");
+            self.read_profile_attr(
+                report,
+                attr,
+                &format!("/sys/firmware/acpi/{attr}"),
+                driver_label,
+                Status::Skip,
+                "Optional desktop power-profile interface is not provided by this kernel/platform driver.",
+            );
         }
     }
 

@@ -235,8 +235,145 @@ fn doctor_queries_existing_daemon_without_polling_or_writing() {
             "{text}"
         );
     }
+    assert!(
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|check| check["id"] == "daemon.mux" && check["status"] == "skip"),
+        "{text}"
+    );
+    assert!(
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|check| check["id"] == "daemon.power" && check["status"] == "skip"),
+        "{text}"
+    );
     assert_eq!(client.status().unwrap(), before);
     assert_eq!(report["changes_made"], false);
+}
+
+#[test]
+fn doctor_reports_daemon_mux_and_power_with_flexicharger_and_class_profile() {
+    if no_session_bus() {
+        return;
+    }
+    struct MuxFixtureTransport {
+        inner: MockTransport,
+        mux: clevo_transport::MuxStatus,
+    }
+    impl clevo_transport::Transport for MuxFixtureTransport {
+        fn execute(
+            &self,
+            command: u32,
+            payload: &[u8; clevo_transport::PAYLOAD_BYTES],
+        ) -> clevo_transport::error::TransportResult<Vec<u8>> {
+            self.inner.execute(command, payload)
+        }
+        fn read_mux_status(
+            &self,
+        ) -> clevo_transport::error::TransportResult<clevo_transport::MuxStatus> {
+            Ok(self.mux)
+        }
+        fn read_app_settings(
+            &self,
+            page: u8,
+            offset: u16,
+            len: u16,
+        ) -> clevo_transport::error::TransportResult<Vec<u8>> {
+            self.inner.read_app_settings(page, offset, len)
+        }
+        fn write_app_settings(
+            &self,
+            page: u8,
+            offset: u16,
+            data: &[u8],
+        ) -> clevo_transport::error::TransportResult<()> {
+            self.inner.write_app_settings(page, offset, data)
+        }
+        fn kind(&self) -> clevo_transport::TransportKind {
+            clevo_transport::TransportKind::Mock
+        }
+    }
+    struct Tree(std::path::PathBuf);
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let tree =
+        Tree(std::env::temp_dir().join(format!("clevo-cli-doctor-power-{}", std::process::id())));
+    std::fs::create_dir(&tree.0).unwrap();
+    let battery = tree.0.join("class/power_supply/BAT0");
+    std::fs::create_dir_all(battery.join("device")).unwrap();
+    std::fs::write(battery.join("type"), "Battery\n").unwrap();
+    std::fs::write(battery.join("present"), "1\n").unwrap();
+    std::fs::write(battery.join("device/path"), "\\_SB_.BAT0\n").unwrap();
+    let fc = tree.0.join("devices/platform/CLV0001:00/flexicharger");
+    std::fs::create_dir_all(fc.parent().unwrap()).unwrap();
+    std::fs::write(
+        &fc,
+        "battery=\\_SB_.BAT0\nenabled=1\nstart=40\nend=80\nstart_values=40 50 60 70 80 95\nend_values=60 70 80 90 100\n",
+    )
+    .unwrap();
+    let profile = tree.0.join("class/platform-profile/platform-profile-0");
+    std::fs::create_dir_all(&profile).unwrap();
+    std::fs::write(profile.join("name"), "clevo-cc\n").unwrap();
+    std::fs::write(profile.join("profile"), "performance\n").unwrap();
+    std::fs::write(
+        profile.join("choices"),
+        "low-power quiet balanced performance\n",
+    )
+    .unwrap();
+
+    let transport = MuxFixtureTransport {
+        inner: MockTransport::from_fixture_str(include_str!("../../../fixtures/gcmd.fixture"))
+            .unwrap(),
+        mux: clevo_transport::MuxStatus {
+            current_mode: 3,
+            supported_mask: 0x06,
+            requested_mode: 0,
+        },
+    };
+    let client = host_service(
+        "org.clevo.CC.cli.doctorMuxPower",
+        Service::new(Box::new(transport)).with_power(clevod::power::Power::with_sysfs(&tree.0)),
+    );
+    let (result, text) = run(
+        &client,
+        &Commands::Doctor {
+            config: "/nonexistent-clevo-doctor-config.toml".into(),
+            json: true,
+        },
+    );
+    result.unwrap();
+    let report: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let checks = report["checks"].as_array().unwrap();
+    let mux = checks
+        .iter()
+        .find(|check| check["id"] == "daemon.mux")
+        .expect("daemon.mux");
+    assert_eq!(mux["status"], "pass");
+    assert!(mux["detail"]
+        .as_str()
+        .unwrap()
+        .contains("current=hybrid (3)"));
+    assert!(mux["detail"]
+        .as_str()
+        .unwrap()
+        .contains("supported=0x06 [discrete, hybrid]"));
+    let power = checks
+        .iter()
+        .find(|check| check["id"] == "daemon.power")
+        .expect("daemon.power");
+    assert_eq!(power["status"], "pass");
+    let power_detail = power["detail"].as_str().unwrap();
+    assert!(power_detail.contains("clevo-flexicharger"));
+    assert!(power_detail.contains("40-80%"));
+    assert!(power_detail.contains("driver=clevo-cc"));
+    assert!(power_detail.contains("current=performance"));
 }
 
 #[test]

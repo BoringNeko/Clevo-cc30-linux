@@ -11,6 +11,7 @@ pub use clevo_proto::power::{
 
 mod native;
 use native::NativeCharge;
+pub use native::{parse_flexicharger, FlexiChargerInfo};
 
 /// Keep unsupported hardware distinct from invalid requests and I/O failures.
 #[derive(Debug)]
