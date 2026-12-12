@@ -62,9 +62,10 @@ UI added.
   standard charging thresholds and native FlexiCharger windows with an enable
   switch, firmware value validation, readback and persistence, and kernel
   `platform_profile` integration with the four performance modes. Unsupported
-  hardware is reported explicitly. Native read/write of an enabled 40–80% window
-  is verified on the local machine; a complete charging cycle and reboot replay
-  still need hardware acceptance testing. See [`docs/power.md`](docs/power.md).
+  hardware is reported explicitly. Native read/write, window comparison,
+  disable-to-resume charging and reboot replay are verified on the local
+  machine; a natural fixed-window charging cycle remains pending on a healthy
+  battery. See [`docs/power.md`](docs/power.md).
 - **Desktop UI**: a React frontend that runs under either **Tauri 2** (default)
   or **Electron**, talking only over D-Bus; glass dashboard, custom title bar, an
   overview, fan, RGB and power pages, an editable fan curve, light/dark themes,

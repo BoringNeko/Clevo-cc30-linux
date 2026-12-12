@@ -1252,7 +1252,20 @@ in both samples. With the 80–90% window, BAT0 reported `Not charging` and
 `current_now=0`. With the 95–100% window, it reported `Charging` and
 `current_now=506000` µA. This confirms that changing the window affects actual
 charging. It does not establish natural threshold crossings with the window
-held fixed or replay after reboot.
+held fixed.
+
+### 17.3. FlexiCharger reboot replay and disable recovery (2026-12-13)
+
+On COLORFUL P15 23 (`7.3.8-arch1-1`, BIOS `1.07.09COLO1`), the user switched
+FlexiCharger from `enabled=0/start=95/end=100` to `enabled=1/start=80/end=90`
+via D-Bus and rebooted. After reboot, `/sys/devices/platform/CLV0001:00/flexicharger`
+confirmed `enabled=1`, `start=80`, `end=90`, and `journalctl -u clevod -b`
+reported zero replay errors. Subsequently, with `AC/online=1` and
+`BAT0/status=Not charging` (`current_now=0`), restoring
+`--start 95 --end 100 --enabled false --apply` promptly returned the battery to
+`status=Charging` with `current_now=897000` µA (`voltage_now=16340000` µV).
+Natural fixed-window threshold crossings remain untested due to the aging test
+battery (~62.8% health, prone to voltage sag under battery discharge load).
 
 ## 18. Graphics MUX
 
