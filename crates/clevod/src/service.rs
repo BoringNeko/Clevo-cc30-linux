@@ -266,6 +266,16 @@ impl Service {
 
     /// Submit a graphics MUX target for the next boot.
     pub fn set_mux_mode(&self, mode: &str) -> Result<(), ServiceError> {
+        self.set_mux_mode_audited(mode, None, None)
+    }
+
+    /// Submit a graphics MUX target, emit an audit log, and track pending reboot verification.
+    pub fn set_mux_mode_audited(
+        &self,
+        mode: &str,
+        uid: Option<u32>,
+        pid: Option<u32>,
+    ) -> Result<(), ServiceError> {
         let target = match mode {
             "integrated" => MuxMode::Integrated,
             "discrete" => MuxMode::Discrete,
@@ -277,7 +287,89 @@ impl Service {
                 "graphics MUX requires the driver backend".into(),
             ));
         }
-        Ok(self.transport.set_mux_mode(target)?)
+        let from_mode = self
+            .transport
+            .read_mux_status()
+            .ok()
+            .map_or(0, |status| status.current_mode);
+        self.transport.set_mux_mode(target)?;
+        let target_mode = target as u8;
+        tracing::info!(
+            target: "clevod::audit",
+            action = "set_mux_mode",
+            uid = ?uid,
+            pid = ?pid,
+            from_mode,
+            target_mode,
+            target_name = mode,
+            "graphics MUX target submitted for next boot"
+        );
+        {
+            let mut baseline = self.baseline.lock().unwrap();
+            if from_mode != 0 && target_mode == from_mode {
+                baseline.mux_pending = None;
+            } else {
+                baseline.mux_pending = Some(config::MuxPendingConfig {
+                    from_mode,
+                    target_mode,
+                    submitted_at_unix: now_unix_secs(),
+                });
+            }
+        }
+        self.persist();
+        Ok(())
+    }
+
+    /// Reconcile a persisted `mux_pending` target against the current boot's MUX status.
+    ///
+    /// Clears `mux_pending` once the target takes effect, keeps it if a reboot
+    /// has not happened yet, and returns a warning if a reboot completed without
+    /// applying the requested target.
+    pub fn reconcile_mux_pending(&self) -> Option<String> {
+        let pending = self.baseline.lock().unwrap().mux_pending?;
+        match self.transport.read_mux_status() {
+            Ok(status) if status.current_mode == pending.target_mode => {
+                tracing::info!(
+                    target: "clevod::audit",
+                    from_mode = pending.from_mode,
+                    target_mode = pending.target_mode,
+                    "graphics MUX transition confirmed after boot"
+                );
+                self.baseline.lock().unwrap().mux_pending = None;
+                self.persist();
+                None
+            }
+            Ok(status) if status.requested_mode == pending.target_mode => {
+                tracing::info!(
+                    target: "clevod::audit",
+                    current_mode = status.current_mode,
+                    target_mode = pending.target_mode,
+                    "graphics MUX transition still pending reboot"
+                );
+                None
+            }
+            Ok(status) => {
+                tracing::warn!(
+                    target: "clevod::audit",
+                    from_mode = pending.from_mode,
+                    expected_mode = pending.target_mode,
+                    actual_mode = status.current_mode,
+                    "graphics MUX target did not take effect after reboot"
+                );
+                Some(format!(
+                    "mux_pending: requested mode {} did not take effect after reboot (booted into mode {})",
+                    pending.target_mode, status.current_mode
+                ))
+            }
+            Err(err) => {
+                tracing::warn!(
+                    target: "clevod::audit",
+                    %err,
+                    "could not verify pending graphics MUX transition"
+                );
+                Some(format!("mux_pending: could not verify MUX status: {err}"))
+            }
+        }
     }
 
     /// Apply standard charge thresholds and persist only verified readback.
@@ -799,16 +891,22 @@ impl Service {
         // `capture_factory_curve` runs before `applying` is set.
         self.capture_factory_curve();
 
+        let mut startup_warnings = Vec::new();
+        if let Some(warning) = self.reconcile_mux_pending() {
+            startup_warnings.push(warning);
+        }
+
         if !config.apply_on_start {
-            return Vec::new();
+            return startup_warnings;
         }
 
         // Replaying stored values must not immediately rewrite the file it was
         // read from; persistence is for user actions, not startup.
         self.applying.store(true, Ordering::SeqCst);
-        let failures = self.replay_saved(config);
+        let mut failures = self.replay_saved(config);
         self.applying.store(false, Ordering::SeqCst);
-        failures
+        startup_warnings.append(&mut failures);
+        startup_warnings
     }
 
     /// Re-apply the active session's configuration after system resume.
@@ -1100,4 +1198,10 @@ pub fn curve_from_json(json: &str) -> Result<FanCurve, ServiceError> {
         gpu1: fan(&value, "gpu1")?,
         gpu2: fan(&value, "gpu2")?,
     })
+}
+
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs())
 }

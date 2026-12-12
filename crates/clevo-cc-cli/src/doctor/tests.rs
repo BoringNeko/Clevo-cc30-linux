@@ -111,6 +111,44 @@ fn doctor_reports_mux_status_and_write_unlock_state() {
 }
 
 #[test]
+fn doctor_checks_persisted_mux_pending_against_live_mux_status() {
+    let fixture = Fixture::new();
+    fixture.put(
+        "/etc/clevo-cc/clevod.toml",
+        "schema_version = 8\n[mux_pending]\nfrom_mode = 3\ntarget_mode = 2\nsubmitted_at_unix = 1797100000\n",
+    );
+    // Same boot awaiting reboot -> Pass.
+    fixture.put("/sys/devices/platform/CLV0001:00/mux_status", "3 6 2\n");
+    let mut report = Report::new("Dbus");
+    fixture
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/etc/clevo-cc/clevod.toml"), &mut report);
+    assert_eq!(check(&report, "driver.mux_pending").status, Status::Pass);
+    assert!(check(&report, "driver.mux_pending")
+        .detail
+        .contains("awaiting reboot"));
+
+    // Rebooted without applying -> Warn.
+    fixture.put("/sys/devices/platform/CLV0001:00/mux_status", "3 6 0\n");
+    let mut report = Report::new("Dbus");
+    fixture
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/etc/clevo-cc/clevod.toml"), &mut report);
+    assert_eq!(check(&report, "driver.mux_pending").status, Status::Warn);
+    assert!(check(&report, "driver.mux_pending")
+        .detail
+        .contains("did not take effect"));
+
+    // Rebooted into target -> Pass.
+    fixture.put("/sys/devices/platform/CLV0001:00/mux_status", "2 6 0\n");
+    let mut report = Report::new("Dbus");
+    fixture
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/etc/clevo-cc/clevod.toml"), &mut report);
+    assert_eq!(check(&report, "driver.mux_pending").status, Status::Pass);
+}
+
+#[test]
 fn doctor_reports_native_flexicharger_and_battery_binding() {
     let fixture = Fixture::new();
     fixture.put("/sys/class/power_supply/BAT0/type", "Battery\n");

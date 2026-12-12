@@ -247,6 +247,15 @@ impl DbusClient {
         })
     }
 
+    /// Submit a graphics MUX mode for the next boot through the authorized daemon.
+    pub fn set_mux_mode(&self, mode: &str) -> Result<(), DbusError> {
+        let proxy = self.proxy(DBUS_INTERFACE)?;
+        proxy
+            .call_method("SetMuxMode", &(mode,))
+            .map_err(|e| classify(&e))?;
+        Ok(())
+    }
+
     /// Read the standard battery and desktop power interfaces.
     pub fn power(&self) -> Result<clevod::power::PowerSnapshot, DbusError> {
         let json: String = self

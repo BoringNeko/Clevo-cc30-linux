@@ -23,6 +23,18 @@ fn main() -> ExitCode {
         };
     }
 
+    // Local TOML configuration commands never need hardware or D-Bus access.
+    if let Commands::Config(config) = &cli.command {
+        let stdout = std::io::stdout();
+        return match commands::run_config(config, &mut stdout.lock()) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("error: {err}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     let result = if cli.transport == TransportChoice::Dbus {
         run_dbus(&cli)
     } else {
@@ -60,6 +72,8 @@ fn run(
         Commands::Fan(fan) => commands::run_fan(transport, fan, out),
         Commands::Profile(profile) => commands::run_profile(transport, profile, out),
         Commands::Power(power) => commands::run_power(transport, power, out),
+        Commands::Mux(mux) => commands::run_mux(transport, mux, out),
+        Commands::Config(config) => commands::run_config(config, out),
     }
 }
 

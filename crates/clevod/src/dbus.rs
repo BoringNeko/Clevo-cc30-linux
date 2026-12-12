@@ -86,7 +86,7 @@ impl CcDaemon {
         sender: Option<&zbus::names::UniqueName<'_>>,
         emitter: &SignalEmitter<'_>,
         action: &str,
-    ) -> zbus::fdo::Result<()> {
+    ) -> zbus::fdo::Result<policy::Subject> {
         let (subject, newly_resolved) = match sender {
             Some(name) => {
                 let cache_key = name.to_string();
@@ -130,8 +130,15 @@ impl CcDaemon {
         }
 
         if self.authorizer.authorized(action, &subject).await {
-            Ok(())
+            Ok(subject)
         } else {
+            tracing::warn!(
+                target: "clevod::audit",
+                action,
+                pid = subject.pid,
+                uid = subject.uid,
+                "policy check denied"
+            );
             let message = format!(
                 "not authorized for {action} (pid {}, uid {})",
                 subject.pid, subject.uid
@@ -187,14 +194,17 @@ impl CcDaemon {
         #[zbus(signal_context)] emitter: SignalEmitter<'_>,
         mode: &str,
     ) -> zbus::fdo::Result<()> {
-        self.require(header.sender(), &emitter, policy::ACTION_MUX_MODE)
+        let subject = self
+            .require(header.sender(), &emitter, policy::ACTION_MUX_MODE)
             .await?;
         let service = Arc::clone(&self.service);
         let mode = mode.to_owned();
-        tokio::task::spawn_blocking(move || service.set_mux_mode(&mode))
-            .await
-            .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?
-            .map_err(mux_error)
+        tokio::task::spawn_blocking(move || {
+            service.set_mux_mode_audited(&mode, Some(subject.uid), Some(subject.pid))
+        })
+        .await
+        .map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?
+        .map_err(mux_error)
     }
 
     /// Return battery and desktop power-profile information independently of EC polling.

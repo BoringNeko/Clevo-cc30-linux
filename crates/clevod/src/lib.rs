@@ -1027,4 +1027,101 @@ mod tests {
         assert_eq!(writes[2].1[3], clevo_proto::command::SUB_POWER_MODE);
         assert_eq!(writes[2].1[0], 0x42);
     }
+
+    #[test]
+    fn mux_pending_persists_cancels_and_reconciles_after_boot() {
+        struct MuxMockTransport {
+            status: Arc<Mutex<clevo_transport::MuxStatus>>,
+        }
+        impl Transport for MuxMockTransport {
+            fn execute(&self, _: u32, _: &[u8; PAYLOAD_LEN]) -> Result<Vec<u8>, TransportError> {
+                Ok(Vec::new())
+            }
+            fn read_mux_status(&self) -> Result<clevo_transport::MuxStatus, TransportError> {
+                Ok(*self.status.lock().unwrap())
+            }
+            fn set_mux_mode(&self, mode: clevo_transport::MuxMode) -> Result<(), TransportError> {
+                self.status.lock().unwrap().requested_mode = mode as u8;
+                Ok(())
+            }
+            fn read_app_settings(&self, _: u8, _: u16, _: u16) -> Result<Vec<u8>, TransportError> {
+                Err(TransportError::Unsupported("mock".into()))
+            }
+            fn write_app_settings(&self, _: u8, _: u16, _: &[u8]) -> Result<(), TransportError> {
+                Err(TransportError::Unsupported("mock".into()))
+            }
+            fn kind(&self) -> TransportKind {
+                TransportKind::Driver
+            }
+            fn writable(&self) -> bool {
+                true
+            }
+        }
+
+        let status = Arc::new(Mutex::new(clevo_transport::MuxStatus {
+            current_mode: 3,
+            supported_mask: 0x06,
+            requested_mode: 0,
+        }));
+        let path = temp_config("mux-audit");
+        let service = Service::new(Box::new(MuxMockTransport {
+            status: Arc::clone(&status),
+        }))
+        .with_config_path(Some(path.clone()));
+
+        // Submitting discrete persists mux_pending (3 -> 2).
+        service
+            .set_mux_mode_audited("discrete", Some(1000), Some(4242))
+            .unwrap();
+        let saved = config::load(&path).unwrap();
+        let pending = saved.mux_pending.expect("mux_pending persisted");
+        assert_eq!(pending.from_mode, 3);
+        assert_eq!(pending.target_mode, 2);
+
+        // Same-boot daemon restart sees requested_mode == target_mode and keeps pending.
+        let restarted = Service::new(Box::new(MuxMockTransport {
+            status: Arc::clone(&status),
+        }))
+        .with_config_path(Some(path.clone()));
+        assert!(restarted.apply_saved(&saved).is_empty());
+        assert_eq!(
+            config::load(&path)
+                .unwrap()
+                .mux_pending
+                .map(|p| p.target_mode),
+            Some(2)
+        );
+
+        // Failed reboot (requested_mode reset to 0, still booted into hybrid 3) warns.
+        *status.lock().unwrap() = clevo_transport::MuxStatus {
+            current_mode: 3,
+            supported_mask: 0x06,
+            requested_mode: 0,
+        };
+        let warnings = restarted.apply_saved(&saved);
+        assert!(warnings.iter().any(|w| w.contains("mux_pending")));
+
+        // Confirmed reboot (booted into discrete 2) clears mux_pending on disk.
+        *status.lock().unwrap() = clevo_transport::MuxStatus {
+            current_mode: 2,
+            supported_mask: 0x06,
+            requested_mode: 0,
+        };
+        assert!(restarted.apply_saved(&saved).is_empty());
+        assert!(config::load(&path).unwrap().mux_pending.is_none());
+
+        // Submitting target == current clears an existing pending transition before reboot.
+        restarted.set_mux_mode("hybrid").unwrap();
+        assert_eq!(
+            config::load(&path)
+                .unwrap()
+                .mux_pending
+                .map(|p| p.target_mode),
+            Some(3)
+        );
+        restarted.set_mux_mode("discrete").unwrap();
+        assert!(config::load(&path).unwrap().mux_pending.is_none());
+
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
 }

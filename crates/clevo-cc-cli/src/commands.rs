@@ -15,7 +15,7 @@ use clevo_proto::response::response_first_record;
 use clevo_transport::Transport;
 
 use crate::snapshot::{format_json, format_row, FanSnapshot};
-use crate::{CliError, FanCommand, PowerCommand, ProfileCommand};
+use crate::{CliError, ConfigCommand, FanCommand, MuxCommand, PowerCommand, ProfileCommand};
 
 /// Fan mode `121/1` value for automatic control.
 pub const FAN_MODE_AUTO: u8 = 0;
@@ -579,6 +579,213 @@ pub fn run_dbus(
                     Ok(())
                 }
             }
+        }
+        crate::Commands::Mux(mux) => run_mux_dbus(client, mux, out),
+        crate::Commands::Config(config) => run_config(config, out),
+    }
+}
+
+fn mux_mode_name(mode: u8) -> &'static str {
+    if mode == 0 {
+        "none"
+    } else {
+        clevo_transport::MuxMode::from_u8(mode).map_or("unknown", clevo_transport::MuxMode::as_str)
+    }
+}
+
+fn parse_mux_target(mode: &str) -> Result<clevo_transport::MuxMode, CliError> {
+    match mode {
+        "integrated" => Ok(clevo_transport::MuxMode::Integrated),
+        "discrete" => Ok(clevo_transport::MuxMode::Discrete),
+        "hybrid" => Ok(clevo_transport::MuxMode::Hybrid),
+        other => Err(CliError::Invalid(format!(
+            "unknown graphics MUX mode {other:?}; expected integrated, discrete or hybrid"
+        ))),
+    }
+}
+
+fn print_mux_status(
+    status: clevo_transport::MuxStatus,
+    json: bool,
+    out: &mut dyn Write,
+) -> Result<(), CliError> {
+    let supported_modes = status
+        .supported_modes()
+        .into_iter()
+        .map(clevo_transport::MuxMode::as_str)
+        .collect::<Vec<_>>();
+    if json {
+        let value = serde_json::json!({
+            "current_mode": status.current_mode,
+            "current_name": mux_mode_name(status.current_mode),
+            "supported_mask": status.supported_mask,
+            "supported_modes": supported_modes,
+            "requested_mode": status.requested_mode,
+            "requested_name": mux_mode_name(status.requested_mode),
+        });
+        serde_json::to_writer_pretty(&mut *out, &value).map_err(io::Error::other)?;
+        writeln!(out)?;
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "current mode   : {} ({})",
+        mux_mode_name(status.current_mode),
+        status.current_mode
+    )?;
+    writeln!(
+        out,
+        "supported modes: {} (mask=0x{:02x})",
+        supported_modes.join(", "),
+        status.supported_mask
+    )?;
+    writeln!(
+        out,
+        "pending target : {} ({})",
+        mux_mode_name(status.requested_mode),
+        status.requested_mode
+    )?;
+    Ok(())
+}
+
+/// Read graphics MUX status directly from a transport; writes require D-Bus.
+pub fn run_mux(
+    transport: &dyn Transport,
+    command: &MuxCommand,
+    out: &mut dyn Write,
+) -> Result<(), CliError> {
+    match command {
+        MuxCommand::Status { json } => print_mux_status(transport.read_mux_status()?, *json, out),
+        MuxCommand::Set { .. } => Err(CliError::Invalid(
+            "use --transport dbus for authorized graphics MUX changes".into(),
+        )),
+    }
+}
+
+fn run_mux_dbus(
+    client: &crate::dbus::DbusClient,
+    command: &MuxCommand,
+    out: &mut dyn Write,
+) -> Result<(), CliError> {
+    match command {
+        MuxCommand::Status { json } => print_mux_status(client.mux_status()?, *json, out),
+        MuxCommand::Set { mode, apply } => {
+            let target = parse_mux_target(mode)?;
+            let status = client.mux_status()?;
+            let target_bit = 1u8 << (target as u8 - 1);
+            if (status.supported_mask & target_bit) == 0 {
+                let supported = status
+                    .supported_modes()
+                    .into_iter()
+                    .map(clevo_transport::MuxMode::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(CliError::Invalid(format!(
+                    "graphics MUX mode {mode:?} is not supported by this firmware (supported: {supported})"
+                )));
+            }
+            if !*apply {
+                writeln!(
+                    out,
+                    "dry run: would submit graphics MUX mode {mode:?} (current: {}, applied on next reboot); pass --apply",
+                    mux_mode_name(status.current_mode)
+                )?;
+                return Ok(());
+            }
+            client.set_mux_mode(mode)?;
+            if target as u8 == status.current_mode {
+                writeln!(
+                    out,
+                    "submitted graphics MUX mode {mode:?} (matches current boot mode; pending switch cleared)"
+                )?;
+            } else {
+                writeln!(
+                    out,
+                    "submitted graphics MUX mode {mode:?} (current: {}); reboot to apply",
+                    mux_mode_name(status.current_mode)
+                )?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn load_validated_config(path: &std::path::Path) -> Result<clevod::config::Config, CliError> {
+    let text = std::fs::read_to_string(path)?;
+    let parsed = clevod::config::parse(&text)
+        .map_err(|err| CliError::Invalid(format!("{}: {err}", path.display())))?;
+    clevod::config::validate(&parsed)
+        .map_err(|err| CliError::Invalid(format!("{}: {err}", path.display())))?;
+    Ok(parsed)
+}
+
+/// Validate, export or import a local daemon TOML configuration file.
+pub fn run_config(command: &ConfigCommand, out: &mut dyn Write) -> Result<(), CliError> {
+    match command {
+        ConfigCommand::Validate { config } => {
+            let parsed = load_validated_config(config)?;
+            writeln!(
+                out,
+                "{}: valid (schema {}, fan_mode={:?}, perf_mode={:?}, apply_on_start={})",
+                config.display(),
+                parsed.schema_version,
+                parsed.fan_mode,
+                parsed.perf_mode,
+                parsed.apply_on_start
+            )?;
+            Ok(())
+        }
+        ConfigCommand::Export { config, output } => {
+            let parsed = load_validated_config(config)?;
+            let toml = clevod::config::to_toml(&parsed)
+                .map_err(|err| CliError::Invalid(err.to_string()))?;
+            match output {
+                Some(path) => {
+                    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    std::fs::write(path, toml)?;
+                    writeln!(
+                        out,
+                        "exported validated config (schema {}) to {}",
+                        parsed.schema_version,
+                        path.display()
+                    )?;
+                }
+                None => {
+                    write!(out, "{toml}")?;
+                }
+            }
+            Ok(())
+        }
+        ConfigCommand::Import {
+            file,
+            config,
+            apply,
+        } => {
+            let parsed = load_validated_config(file)?;
+            if !apply {
+                writeln!(
+                    out,
+                    "dry run: validated {} (schema {}); would write to {}; pass --apply to import",
+                    file.display(),
+                    parsed.schema_version,
+                    config.display()
+                )?;
+                return Ok(());
+            }
+            clevod::config::save(config, &parsed).map_err(|err| match err {
+                clevod::config::ConfigError::Io(io_err) => CliError::Io(io_err),
+                other => CliError::Invalid(other.to_string()),
+            })?;
+            writeln!(
+                out,
+                "imported {} to {} (schema {}); restart clevod to apply",
+                file.display(),
+                config.display(),
+                parsed.schema_version
+            )?;
+            Ok(())
         }
     }
 }

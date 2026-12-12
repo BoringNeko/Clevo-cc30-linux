@@ -8,7 +8,9 @@
 
 use std::sync::Arc;
 
-use clevo_cc_cli::{commands, CliError, Commands, FanCommand, PowerCommand, ProfileCommand};
+use clevo_cc_cli::{
+    commands, CliError, Commands, FanCommand, MuxCommand, PowerCommand, ProfileCommand,
+};
 use clevo_transport::MockTransport;
 use clevod::dbus::CcDaemon;
 use clevod::policy::AllowAll;
@@ -374,6 +376,121 @@ fn doctor_reports_daemon_mux_and_power_with_flexicharger_and_class_profile() {
     assert!(power_detail.contains("40-80%"));
     assert!(power_detail.contains("driver=clevo-cc"));
     assert!(power_detail.contains("current=performance"));
+}
+
+#[test]
+fn cli_mux_status_and_set_validate_mask_and_dry_run() {
+    if no_session_bus() {
+        return;
+    }
+    struct WritableMuxTransport {
+        inner: MockTransport,
+        mux: std::sync::Mutex<clevo_transport::MuxStatus>,
+    }
+    impl clevo_transport::Transport for WritableMuxTransport {
+        fn execute(
+            &self,
+            command: u32,
+            payload: &[u8; clevo_transport::PAYLOAD_BYTES],
+        ) -> clevo_transport::error::TransportResult<Vec<u8>> {
+            self.inner.execute(command, payload)
+        }
+        fn read_mux_status(
+            &self,
+        ) -> clevo_transport::error::TransportResult<clevo_transport::MuxStatus> {
+            Ok(*self.mux.lock().unwrap())
+        }
+        fn set_mux_mode(
+            &self,
+            mode: clevo_transport::MuxMode,
+        ) -> clevo_transport::error::TransportResult<()> {
+            self.mux.lock().unwrap().requested_mode = mode as u8;
+            Ok(())
+        }
+        fn read_app_settings(
+            &self,
+            page: u8,
+            offset: u16,
+            len: u16,
+        ) -> clevo_transport::error::TransportResult<Vec<u8>> {
+            self.inner.read_app_settings(page, offset, len)
+        }
+        fn write_app_settings(
+            &self,
+            page: u8,
+            offset: u16,
+            data: &[u8],
+        ) -> clevo_transport::error::TransportResult<()> {
+            self.inner.write_app_settings(page, offset, data)
+        }
+        fn kind(&self) -> clevo_transport::TransportKind {
+            clevo_transport::TransportKind::Driver
+        }
+        fn writable(&self) -> bool {
+            true
+        }
+    }
+
+    let transport = WritableMuxTransport {
+        inner: MockTransport::from_fixture_str(FIXTURE).unwrap(),
+        mux: std::sync::Mutex::new(clevo_transport::MuxStatus {
+            current_mode: 3,
+            supported_mask: 0x06,
+            requested_mode: 0,
+        }),
+    };
+    let client = host_service("org.clevo.CC.cli.mux", Service::new(Box::new(transport)));
+
+    let (res, out) = run(&client, &Commands::Mux(MuxCommand::Status { json: true }));
+    res.unwrap();
+    let val: serde_json::Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(val["current_name"], "hybrid");
+    assert_eq!(val["supported_mask"], 6);
+
+    // Unsupported mode bit (integrated=1) is rejected even on dry run.
+    let (res, _) = run(
+        &client,
+        &Commands::Mux(MuxCommand::Set {
+            mode: "integrated".into(),
+            apply: false,
+        }),
+    );
+    assert!(matches!(res, Err(CliError::Invalid(_))));
+
+    // Dry run does not touch requested_mode.
+    let (res, out) = run(
+        &client,
+        &Commands::Mux(MuxCommand::Set {
+            mode: "discrete".into(),
+            apply: false,
+        }),
+    );
+    res.unwrap();
+    assert!(out.contains("dry run"));
+    assert_eq!(client.mux_status().unwrap().requested_mode, 0);
+
+    // Apply submits target and updates requested_mode.
+    let (res, out) = run(
+        &client,
+        &Commands::Mux(MuxCommand::Set {
+            mode: "discrete".into(),
+            apply: true,
+        }),
+    );
+    res.unwrap();
+    assert!(out.contains("reboot to apply"));
+    assert_eq!(client.mux_status().unwrap().requested_mode, 2);
+
+    // Submitting current boot mode clears pending target cleanly.
+    let (res, out) = run(
+        &client,
+        &Commands::Mux(MuxCommand::Set {
+            mode: "hybrid".into(),
+            apply: true,
+        }),
+    );
+    res.unwrap();
+    assert!(out.contains("pending switch cleared"));
 }
 
 #[test]

@@ -91,6 +91,62 @@ pub enum Commands {
     /// Battery state and standard or native charge thresholds.
     #[command(subcommand)]
     Power(PowerCommand),
+    /// Graphics MUX status and reboot-applied mode switching.
+    #[command(subcommand)]
+    Mux(MuxCommand),
+    /// Daemon TOML configuration validation, export and import.
+    #[command(subcommand)]
+    Config(ConfigCommand),
+}
+
+/// Graphics MUX operations; switching requires D-Bus and explicit `--apply`.
+#[derive(Debug, Subcommand)]
+pub enum MuxCommand {
+    /// Read the active boot mode, supported modes and any pending reboot target.
+    Status {
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Submit a graphics MUX mode for the next reboot (`integrated`, `discrete` or `hybrid`).
+    Set {
+        /// Target graphics mode (`integrated`, `discrete` or `hybrid`).
+        mode: String,
+        /// Apply the switch after PolicyKit authorization; otherwise dry run.
+        #[arg(long)]
+        apply: bool,
+    },
+}
+
+/// Local TOML configuration validation, export and import.
+#[derive(Debug, Subcommand)]
+pub enum ConfigCommand {
+    /// Validate a daemon TOML configuration file without modifying it.
+    Validate {
+        /// Configuration file path.
+        #[arg(long, default_value_os_t = clevod::config::default_path())]
+        config: PathBuf,
+    },
+    /// Export a normalized TOML configuration to stdout or a file.
+    Export {
+        /// Source configuration file path.
+        #[arg(long, default_value_os_t = clevod::config::default_path())]
+        config: PathBuf,
+        /// Write exported TOML to this file instead of stdout.
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
+    /// Validate and import a TOML configuration file into `--config`.
+    Import {
+        /// Source TOML file to import.
+        file: PathBuf,
+        /// Target daemon configuration file path.
+        #[arg(long, default_value_os_t = clevod::config::default_path())]
+        config: PathBuf,
+        /// Atomically write the validated configuration to `--config` (otherwise dry run).
+        #[arg(long)]
+        apply: bool,
+    },
 }
 
 /// Battery operations; charge writes require D-Bus and explicit --apply.

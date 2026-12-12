@@ -304,3 +304,91 @@ fn watch_json_marks_absent_fan_null() {
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
+
+#[test]
+fn config_validate_export_and_import_respect_dry_run_and_validation() {
+    use clevo_cc_cli::ConfigCommand;
+
+    let dir = std::env::temp_dir().join(format!("clevo-cli-config-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("legacy.toml");
+    let exported = dir.join("exported.toml");
+    let target = dir.join("target.toml");
+    std::fs::write(&src, "schema_version = 1\nfan_mode = 8\nperf_mode = 66\n").unwrap();
+
+    let mut out = Vec::new();
+    commands::run_config(
+        &ConfigCommand::Validate {
+            config: src.clone(),
+        },
+        &mut out,
+    )
+    .unwrap();
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("valid"));
+    assert!(text.contains(&format!("schema {}", clevod::config::SCHEMA_VERSION)));
+
+    let mut out = Vec::new();
+    commands::run_config(
+        &ConfigCommand::Export {
+            config: src.clone(),
+            output: Some(exported.clone()),
+        },
+        &mut out,
+    )
+    .unwrap();
+    let exported_text = std::fs::read_to_string(&exported).unwrap();
+    assert!(exported_text.contains(&format!(
+        "schema_version = {}",
+        clevod::config::SCHEMA_VERSION
+    )));
+    assert!(exported_text.contains("perf_mode = 66"));
+
+    // Dry run must not create target file.
+    let mut out = Vec::new();
+    commands::run_config(
+        &ConfigCommand::Import {
+            file: exported.clone(),
+            config: target.clone(),
+            apply: false,
+        },
+        &mut out,
+    )
+    .unwrap();
+    assert!(String::from_utf8(out).unwrap().contains("dry run"));
+    assert!(!target.exists());
+
+    // Apply writes normalized config atomically.
+    let mut out = Vec::new();
+    commands::run_config(
+        &ConfigCommand::Import {
+            file: exported,
+            config: target.clone(),
+            apply: true,
+        },
+        &mut out,
+    )
+    .unwrap();
+    assert!(target.exists());
+    let imported = clevod::config::load(&target).unwrap();
+    assert_eq!(imported.fan_mode, Some(8));
+    assert_eq!(imported.perf_mode, Some(66));
+
+    // Invalid mode is rejected before touching target.
+    let bad = dir.join("bad.toml");
+    std::fs::write(&bad, "perf_mode = 4\n").unwrap();
+    let mut out = Vec::new();
+    assert!(commands::run_config(
+        &ConfigCommand::Import {
+            file: bad,
+            config: target.clone(),
+            apply: true,
+        },
+        &mut out,
+    )
+    .is_err());
+    assert_eq!(clevod::config::load(&target).unwrap().perf_mode, Some(66));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

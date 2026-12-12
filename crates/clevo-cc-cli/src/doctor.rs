@@ -629,7 +629,7 @@ impl System {
             }
         }
         self.ec_perf_reg(report);
-        self.mux(report);
+        let mux_status = self.mux(report);
         let hwmon = self.entries(
             report,
             "driver.hwmon",
@@ -680,7 +680,8 @@ impl System {
         }
         self.keyboard(report);
         self.power(report);
-        self.installation(config, report);
+        let parsed_config = self.installation(config, report);
+        self.mux_pending(mux_status, parsed_config.as_ref(), report);
     }
 
     fn ec_perf_reg(&self, report: &mut Report) {
@@ -744,12 +745,17 @@ impl System {
         }
     }
 
-    fn mux(&self, report: &mut Report) {
+    fn mux(&self, report: &mut Report) -> Option<clevo_transport::MuxStatus> {
         let status_path = self.path("/sys/devices/platform/CLV0001:00/mux_status");
         match fs::read_to_string(&status_path) {
             Ok(text) => match clevo_transport::parse_mux_status_text(&text) {
                 Some(mux) => {
-                    report.add("driver.mux_status", Status::Pass, format_mux_status(mux), "");
+                    report.add(
+                        "driver.mux_status",
+                        Status::Pass,
+                        format_mux_status(mux),
+                        "",
+                    );
                     let mode_path = self.path("/sys/devices/platform/CLV0001:00/mux_mode");
                     if mode_path.exists() {
                         report.add(
@@ -766,13 +772,17 @@ impl System {
                             "MUX switching is enabled automatically on verified models; pass clevo_cc.force_mux=1 if you intentionally want to unlock switching on an unverified model.",
                         );
                     }
+                    Some(mux)
                 }
-                None => report.add(
-                    "driver.mux_status",
-                    Status::Warn,
-                    format!("malformed mux_status value: {:?}", text.trim()),
-                    "Inspect /sys/devices/platform/CLV0001:00/mux_status and journalctl -k -b.",
-                ),
+                None => {
+                    report.add(
+                        "driver.mux_status",
+                        Status::Warn,
+                        format!("malformed mux_status value: {:?}", text.trim()),
+                        "Inspect /sys/devices/platform/CLV0001:00/mux_status and journalctl -k -b.",
+                    );
+                    None
+                }
             },
             Err(err)
                 if err.kind() == io::ErrorKind::NotFound
@@ -784,14 +794,68 @@ impl System {
                     Status::Skip,
                     "optional graphics MUX interface is not exposed by this driver/firmware",
                     "",
-                )
+                );
+                None
             }
-            Err(err) => report.add(
-                "driver.mux_status",
+            Err(err) => {
+                report.add(
+                    "driver.mux_status",
+                    Status::Warn,
+                    format!("could not read {}: {err}", status_path.display()),
+                    "Check read permissions on /sys/devices/platform/CLV0001:00/mux_status and inspect journalctl -k -b.",
+                );
+                None
+            }
+        }
+    }
+
+    fn mux_pending(
+        &self,
+        mux: Option<clevo_transport::MuxStatus>,
+        config: Option<&clevod::config::Config>,
+        report: &mut Report,
+    ) {
+        let (Some(mux), Some(pending)) = (mux, config.and_then(|c| c.mux_pending)) else {
+            return;
+        };
+        let name = |mode: u8| {
+            clevo_transport::MuxMode::from_u8(mode)
+                .map_or("unknown", clevo_transport::MuxMode::as_str)
+        };
+        let target_name = name(pending.target_mode);
+        let actual_name = name(mux.current_mode);
+        if mux.current_mode == pending.target_mode {
+            report.add(
+                "driver.mux_pending",
+                Status::Pass,
+                format!(
+                    "pending MUX transition to {target_name} ({}) is active (clevod clears mux_pending on startup)",
+                    pending.target_mode
+                ),
+                "",
+            );
+        } else if mux.requested_mode == pending.target_mode {
+            report.add(
+                "driver.mux_pending",
+                Status::Pass,
+                format!(
+                    "MUX transition {} ({}) -> {target_name} ({}) submitted and awaiting reboot",
+                    name(pending.from_mode),
+                    pending.from_mode,
+                    pending.target_mode
+                ),
+                "",
+            );
+        } else {
+            report.add(
+                "driver.mux_pending",
                 Status::Warn,
-                format!("could not read {}: {err}", status_path.display()),
-                "Check read permissions on /sys/devices/platform/CLV0001:00/mux_status and inspect journalctl -k -b.",
-            ),
+                format!(
+                    "MUX transition to {target_name} ({}) did not take effect after reboot (booted into {actual_name} ({}))",
+                    pending.target_mode, mux.current_mode
+                ),
+                "Retry via 'clevo-cc --transport dbus mux set <mode> --apply', inspect 'journalctl -u clevod -b', or check BIOS Graphics Switch.",
+            );
         }
     }
 
@@ -1212,7 +1276,7 @@ impl System {
         }
     }
 
-    fn installation(&self, config: &Path, report: &mut Report) {
+    fn installation(&self, config: &Path, report: &mut Report) -> Option<clevod::config::Config> {
         let identity = self.read(
             report,
             "permissions.identity",
@@ -1326,11 +1390,47 @@ impl System {
         }
         match fs::read_to_string(&path) {
             Ok(text) => match clevod::config::parse(&text) {
-                Ok(_) => report.add("config.schema", Status::Pass, format!("{}: accepted by daemon schema {} parser (legacy migrations stay in memory)", config.display(), clevod::config::SCHEMA_VERSION), ""),
-                Err(error) => report.add("config.schema", Status::Fail, format!("{}: {error}", config.display()), "Fix TOML/field types, or use the matching daemon version for a newer schema; doctor never rewrites configuration."),
+                Ok(parsed) => {
+                    report.add(
+                        "config.schema",
+                        Status::Pass,
+                        format!(
+                            "{}: accepted by daemon schema {} parser (legacy migrations stay in memory)",
+                            config.display(),
+                            clevod::config::SCHEMA_VERSION
+                        ),
+                        "",
+                    );
+                    Some(parsed)
+                }
+                Err(error) => {
+                    report.add(
+                        "config.schema",
+                        Status::Fail,
+                        format!("{}: {error}", config.display()),
+                        "Fix TOML/field types, or use the matching daemon version for a newer schema; doctor never rewrites configuration.",
+                    );
+                    None
+                }
             },
-            Err(error) if error.kind() == io::ErrorKind::NotFound => report.add("config.schema", Status::Skip, format!("{}: absent; daemon uses defaults", config.display()), ""),
-            Err(error) => report.add("config.schema", Status::Warn, format!("{}: unreadable ({error})", config.display()), "Check the daemon --config path; if root-owned, run doctor with sudo to validate it. Permission failure does not imply invalid TOML."),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                report.add(
+                    "config.schema",
+                    Status::Skip,
+                    format!("{}: absent; daemon uses defaults", config.display()),
+                    "",
+                );
+                None
+            }
+            Err(error) => {
+                report.add(
+                    "config.schema",
+                    Status::Warn,
+                    format!("{}: unreadable ({error})", config.display()),
+                    "Check the daemon --config path; if root-owned, run doctor with sudo to validate it. Permission failure does not imply invalid TOML.",
+                );
+                None
+            }
         }
     }
 }
