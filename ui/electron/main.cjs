@@ -75,6 +75,7 @@ let backendToken = ""; // shared secret so only our renderer can call the bridge
 let mainWindow = null;
 let tray = null;
 let quitting = false;
+let closeBehavior = "tray";
 
 // Parse the child's handshake line: `CLEVO_CC_BACKEND <port> <token>`.
 function waitForHandshake(child) {
@@ -195,6 +196,10 @@ ipcMain.handle("clevo:window", (event, action, value) => {
   }
   if (action === "show") {
     showWindow();
+    return null;
+  }
+  if (action === "set-close-behavior") {
+    closeBehavior = value === "quit" ? "quit" : "tray";
     return null;
   }
 
@@ -361,13 +366,18 @@ function createWindow() {
     mainWindow.loadURL(url);
   }
 
-  // Closing must not quit the app: the tray keeps the fan and performance
-  // controls available. Unlike a plain `hide()`, the window is destroyed so the
-  // renderer memory is released; the tray's "open" recreates it.
+  // Follow the user's configured close behavior: by default closing destroys
+  // the window (releasing renderer memory) while keeping the tray alive; when
+  // set to `"quit"`, closing exits the entire app cleanly.
   mainWindow.on("close", (event) => {
     if (!quitting) {
-      event.preventDefault();
-      destroyWindow();
+      if (closeBehavior === "quit") {
+        quitting = true;
+        app.quit();
+      } else {
+        event.preventDefault();
+        destroyWindow();
+      }
     }
   });
   mainWindow.on("closed", () => {

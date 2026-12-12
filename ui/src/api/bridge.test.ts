@@ -5,7 +5,14 @@
 // Tauri as the fallback) and the window-control mapping.
 
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { invokeBridge, isElectron, isWindowVisible, subscribeHardwareChanged, windowBridge } from "./bridge";
+import {
+  invokeBridge,
+  isElectron,
+  isWindowVisible,
+  subscribeHardwareChanged,
+  syncCloseBehavior,
+  windowBridge,
+} from "./bridge";
 
 const tauriInvoke = vi.hoisted(() => vi.fn());
 const isTauri = vi.hoisted(() => vi.fn());
@@ -44,6 +51,7 @@ function installElectron() {
     setSize: vi.fn(),
     hide: vi.fn(),
     close: vi.fn(),
+    setCloseBehavior: vi.fn().mockResolvedValue(undefined),
     onResized: vi.fn(),
   };
   const onHardwareChanged = vi.fn().mockReturnValue(vi.fn());
@@ -189,5 +197,28 @@ describe("subscribeHardwareChanged", () => {
     expect(handler).toHaveBeenCalledTimes(1);
     release();
     expect(unsub).toHaveBeenCalled();
+  });
+});
+
+describe("syncCloseBehavior", () => {
+  beforeEach(() => {
+    removeElectron();
+    tauriInvoke.mockReset();
+    isTauri.mockReset();
+  });
+  afterEach(removeElectron);
+
+  it("syncs close behavior via Electron window bridge", async () => {
+    const { win } = installElectron();
+    await syncCloseBehavior("quit");
+    expect(win.setCloseBehavior).toHaveBeenCalledWith("quit");
+    expect(tauriInvoke).not.toHaveBeenCalled();
+  });
+
+  it("syncs close behavior via Tauri invoke", async () => {
+    isTauri.mockReturnValue(true);
+    tauriInvoke.mockResolvedValue(undefined);
+    await syncCloseBehavior("quit");
+    expect(tauriInvoke).toHaveBeenCalledWith("set_close_behavior", { behavior: "quit" });
   });
 });

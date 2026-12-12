@@ -244,6 +244,10 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
         )?),
         "load_logo" => ok(commands::load_logo()),
         "clear_logo" => ok(commands::clear_logo()),
+        "set_close_behavior" => {
+            commands::set_close_behavior(str_arg(args, "behavior")?)?;
+            Ok(Value::Null)
+        }
         "read_image_path" => ok(commands::read_image_path(str_arg(args, "path")?)),
         other => Err(format!("unknown command: {other}")),
     }
@@ -418,6 +422,12 @@ mod tests {
             .unwrap_err();
             assert!(err.contains("enabled must be a boolean"));
         }
+        assert!(dispatch("set_close_behavior", &json!({ "behavior": "quit" })).is_ok());
+        assert!(commands::should_quit_on_close());
+        assert!(dispatch("set_close_behavior", &json!({ "behavior": "tray" })).is_ok());
+        assert!(!commands::should_quit_on_close());
+        let err = dispatch("set_close_behavior", &json!({ "behavior": "invalid" })).unwrap_err();
+        assert!(err.contains("unsupported close behavior"));
     }
 
     #[test]

@@ -15,6 +15,7 @@ async function launch({ tray = false, packaged = true, appImage, lock = true } =
   const trays = [];
   const spawns = [];
   const signals = new EventEmitter();
+  const ipcHandlers = new Map();
   let quitCalls = 0;
   const app = new EventEmitter();
   Object.assign(app, {
@@ -46,7 +47,7 @@ async function launch({ tray = false, packaged = true, appImage, lock = true } =
   const electron = {
     app, BrowserWindow: Window, Tray,
     Menu: { buildFromTemplate: (template) => template },
-    ipcMain: { handle: () => {} },
+    ipcMain: { handle: (channel, fn) => { ipcHandlers.set(channel, fn); } },
     nativeImage: { createFromPath: () => ({}), createEmpty: () => ({}) },
   };
   const modules = {
@@ -97,7 +98,7 @@ async function launch({ tray = false, packaged = true, appImage, lock = true } =
   });
   await new Promise((resolve) => setImmediate(resolve));
   await new Promise((resolve) => setImmediate(resolve));
-  return { app, windows, trays, spawns, signals, getQuitCalls: () => quitCalls };
+  return { app, windows, trays, spawns, signals, ipcHandlers, getQuitCalls: () => quitCalls };
 }
 
 const resident = await launch({ tray: true });
@@ -148,5 +149,14 @@ signalled.signals.emit("SIGTERM");
 assert.equal(signalled.windows[0].destroyed, true, "SIGTERM must destroy the open window");
 assert.equal(signalled.spawns[0].child.killed, true, "SIGTERM must stop the backend");
 assert.equal(signalled.getQuitCalls(), 1, "SIGTERM must request app.quit()");
+
+// Close behavior can be switched to "quit" so OS/WM close exits the app cleanly.
+const quitOnClose = await launch({ packaged: true });
+const windowIpc = quitOnClose.ipcHandlers.get("clevo:window");
+windowIpc({}, "set-close-behavior", "quit");
+let closePrevented = false;
+quitOnClose.windows[0].emit("close", { preventDefault() { closePrevented = true; } });
+assert.equal(closePrevented, false, "close-to-quit must not cancel window close");
+assert.equal(quitOnClose.getQuitCalls(), 1, "close-to-quit must call app.quit()");
 
 console.log("Electron autostart, tray startup, reopen and launcher checks passed");

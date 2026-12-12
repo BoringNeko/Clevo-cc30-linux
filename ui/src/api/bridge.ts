@@ -28,6 +28,7 @@ interface ElectronBridge {
     hide(): Promise<void>;
     show(): Promise<void>;
     close(): Promise<void>;
+    setCloseBehavior?(behavior: "tray" | "quit"): Promise<void>;
     onResized(handler: () => void): (() => void) | Promise<() => void>;
   };
   onHardwareChanged?(handler: () => void): (() => void) | Promise<() => void>;
@@ -131,6 +132,25 @@ export async function subscribeHardwareChanged(handler: () => void): Promise<() 
     return await listen("clevo:hardware-changed", () => handler());
   } catch {
     return () => {};
+  }
+}
+
+/**
+ * Sync the user's window-close behavior (`"tray"` or `"quit"`) to the host
+ * shell so OS/window-manager close events (e.g. Alt+F4) obey the same choice.
+ */
+export async function syncCloseBehavior(behavior: "tray" | "quit"): Promise<void> {
+  const electron = typeof window !== "undefined" ? window.__CLEVO_ELECTRON__ : undefined;
+  if (electron?.window.setCloseBehavior) {
+    await electron.window.setCloseBehavior(behavior);
+    return;
+  }
+  try {
+    const { isTauri, invoke } = await import("@tauri-apps/api/core");
+    if (!isTauri()) return;
+    await invoke("set_close_behavior", { behavior });
+  } catch {
+    // Plain browser dev or older shell without close-behavior IPC.
   }
 }
 

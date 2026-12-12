@@ -6,8 +6,9 @@ import CloseIcon from "@mui/icons-material/Close";
 import FullscreenExitIcon from "@mui/icons-material/FullscreenExit";
 import FullscreenIcon from "@mui/icons-material/Fullscreen";
 import MinimizeIcon from "@mui/icons-material/Minimize";
-import { hideMainWindow } from "../api/daemon";
+import { hideMainWindow, quitApp } from "../api/daemon";
 import { windowBridge, type WindowControlsBridge } from "../api/bridge";
+import type { CloseBehavior } from "../hooks/useAppSettings";
 
 /** The subset of a window the controls use. */
 export type WindowHandle = WindowControlsBridge;
@@ -57,7 +58,7 @@ function ControlButton({
   );
 }
 
-export function WindowControls() {
+export function WindowControls({ closeBehavior = "tray" }: { closeBehavior?: CloseBehavior }) {
   const [fullscreen, setFullscreen] = useState(false);
   const winRef = useRef<WindowHandle | null>(null);
 
@@ -97,10 +98,14 @@ export function WindowControls() {
         {fullscreen ? <FullscreenExitIcon sx={{ fontSize: 16 }} /> : <FullscreenIcon sx={{ fontSize: 16 }} />}
       </ControlButton>
       <ControlButton
-        label="关闭到托盘"
+        label={closeBehavior === "quit" ? "退出应用程序" : "关闭到托盘"}
         danger
         onClick={() => {
-          // Closing the window keeps the app alive in the tray (the Rust side
+          if (closeBehavior === "quit") {
+            void quitApp().catch(() => withWindow((w) => w.close()));
+            return;
+          }
+          // Closing the window keeps the app alive in the tray (the host shell
           // also intercepts the window's own close request), so go through the
           // hide command rather than `Window.close()`.
           void hideMainWindow().catch(() => withWindow((w) => w.close()));

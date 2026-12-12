@@ -2,8 +2,10 @@ import { describe, expect, it, beforeEach } from "vitest";
 import {
   readAppearance,
   readBlurSetting,
+  readCloseBehavior,
   writeAppearance,
   writeBlurSetting,
+  writeCloseBehavior,
   readCompatibilityPrefs,
   writeCompatibilityPrefs,
 } from "./useAppSettings";
@@ -91,5 +93,13 @@ describe("app settings", () => {
     expect(a.displayHeight).toBe(1050);
     expect(a.scale).toBe(200);
     expect(a.animationSpeed).toBe(200);
+  });
+
+  it("defaults close behavior to tray and persists quit", () => {
+    expect(readCloseBehavior()).toBe("tray");
+    writeCloseBehavior("quit");
+    expect(readCloseBehavior()).toBe("quit");
+    window.localStorage.setItem("clevo.closeBehavior", "invalid");
+    expect(readCloseBehavior()).toBe("tray");
   });
 });

@@ -1,5 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import pkg from "../../package.json";
 import { ApplicationSection } from "./ApplicationSection";
 
 const quitApp = vi.fn();
@@ -105,5 +107,26 @@ describe("ApplicationSection", () => {
     fireEvent.click(screen.getByRole("button", { name: "重新读取自启动设置" }));
     await waitFor(() => expect(screen.getByRole("switch")).not.toBeDisabled());
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("lets the user choose between hiding to tray and quitting on window close", async () => {
+    const user = userEvent.setup();
+    const onCloseBehaviorChange = vi.fn();
+    render(
+      <ApplicationSection
+        closeBehavior="tray"
+        onCloseBehaviorChange={onCloseBehaviorChange}
+      />,
+    );
+    await user.click(screen.getByRole("combobox"));
+    await user.click(screen.getByRole("option", { name: "退出应用程序" }));
+    expect(onCloseBehaviorChange).toHaveBeenCalledWith("quit");
+  });
+
+  it("displays the application version number", async () => {
+    render(<ApplicationSection />);
+    expect(screen.getByText("版本号")).toBeTruthy();
+    expect(screen.getByText(`v${pkg.version}`)).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("switch")).not.toBeDisabled());
   });
 });

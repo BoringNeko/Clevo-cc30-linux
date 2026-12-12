@@ -10,6 +10,7 @@ const state = {
 };
 
 const hideMainWindow = vi.fn();
+const quitApp = vi.fn();
 
 // The controls load their window handle from the shell-agnostic bridge.
 vi.mock("../api/bridge", () => ({
@@ -24,6 +25,7 @@ vi.mock("../api/bridge", () => ({
 
 vi.mock("../api/daemon", () => ({
   hideMainWindow: () => hideMainWindow(),
+  quitApp: () => quitApp(),
 }));
 
 /** Wait until the window handle has loaded into the component. */
@@ -38,6 +40,7 @@ describe("WindowControls", () => {
     state.close.mockReset().mockResolvedValue(undefined);
     state.isFullscreen.mockReset().mockResolvedValue(false);
     hideMainWindow.mockReset().mockResolvedValue(undefined);
+    quitApp.mockReset().mockResolvedValue(undefined);
   });
 
   it("renders minimise, fullscreen and close controls", () => {
@@ -79,5 +82,13 @@ describe("WindowControls", () => {
     await ready();
     fireEvent.click(screen.getByRole("button", { name: "关闭到托盘" }));
     await waitFor(() => expect(state.close).toHaveBeenCalledTimes(1));
+  });
+
+  it("quits the application when closeBehavior is quit", async () => {
+    render(<WindowControls closeBehavior="quit" />);
+    await ready();
+    fireEvent.click(screen.getByRole("button", { name: "退出应用程序" }));
+    await waitFor(() => expect(quitApp).toHaveBeenCalledTimes(1));
+    expect(hideMainWindow).not.toHaveBeenCalled();
   });
 });

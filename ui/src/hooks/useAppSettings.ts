@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { invokeBridge as invoke } from "../api/bridge";
+import { invokeBridge as invoke, syncCloseBehavior } from "../api/bridge";
 import {
   DEFAULT_APPEARANCE,
   RESOLUTION_PRESETS,
@@ -204,6 +204,38 @@ export function readAppearance(): Appearance {
 /** Persist the appearance. */
 export function writeAppearance(appearance: Appearance) {
   storage()?.setItem(APPEARANCE_KEY, JSON.stringify(appearance));
+}
+
+/** What happens when the user closes the main window. */
+export type CloseBehavior = "tray" | "quit";
+
+const CLOSE_BEHAVIOR_KEY = "clevo.closeBehavior";
+
+/** Read the persisted window-close behavior (defaults to hiding to the tray). */
+export function readCloseBehavior(): CloseBehavior {
+  const store = storage();
+  const value = store ? store.getItem(CLOSE_BEHAVIOR_KEY) : null;
+  return value === "quit" ? "quit" : "tray";
+}
+
+/** Persist the window-close behavior. */
+export function writeCloseBehavior(value: CloseBehavior) {
+  storage()?.setItem(CLOSE_BEHAVIOR_KEY, value);
+}
+
+/** Persisted window-close behavior, automatically synced to the host shell. */
+export function useCloseBehavior(): {
+  closeBehavior: CloseBehavior;
+  setCloseBehavior: (value: CloseBehavior) => void;
+} {
+  const [closeBehavior, setCloseBehaviorState] = useState<CloseBehavior>(readCloseBehavior);
+
+  useEffect(() => {
+    writeCloseBehavior(closeBehavior);
+    void syncCloseBehavior(closeBehavior);
+  }, [closeBehavior]);
+
+  return { closeBehavior, setCloseBehavior: setCloseBehaviorState };
 }
 
 /** Appearance state with persistence. */

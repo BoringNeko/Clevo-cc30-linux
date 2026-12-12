@@ -239,10 +239,37 @@ pub fn read_image_path(path: String) -> Option<String> {
 }
 
 // --- Window / app lifecycle -------------------------------------------------
-//
-// Tauri only. In the Electron build the shell owns the window and tray, and the
-// renderer calls the shell directly for these (see `ui/electron/main.cjs`), so
-// the backend has nothing to expose.
+
+static CLOSE_BEHAVIOR_QUIT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Whether closing the main window should quit the whole application instead of
+/// hiding it to the system tray.
+pub fn should_quit_on_close() -> bool {
+    CLOSE_BEHAVIOR_QUIT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Configure whether closing the main window hides to the tray (`"tray"`) or
+/// quits the entire application (`"quit"`).
+pub fn set_close_behavior(behavior: String) -> Result<(), String> {
+    match behavior.as_str() {
+        "tray" => {
+            CLOSE_BEHAVIOR_QUIT.store(false, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        }
+        "quit" => {
+            CLOSE_BEHAVIOR_QUIT.store(true, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        }
+        other => Err(format!(
+            "unsupported close behavior {other:?}; expected \"tray\" or \"quit\""
+        )),
+    }
+}
+
+// Tauri-only window helpers. In the Electron build the shell owns the window
+// and tray, and the renderer calls the shell directly for these (see
+// `ui/electron/main.cjs`), so the backend has nothing to expose.
 
 /// Show and focus the main control-center window.
 #[cfg(feature = "tauri-shell")]
@@ -458,6 +485,11 @@ pub mod tauri_commands {
     #[tauri::command]
     pub fn read_image_path(path: String) -> Option<String> {
         super::read_image_path(path)
+    }
+
+    #[tauri::command]
+    pub fn set_close_behavior(behavior: String) -> Result<(), String> {
+        super::set_close_behavior(behavior)
     }
 
     #[tauri::command]

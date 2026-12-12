@@ -25,6 +25,8 @@ contextBridge.exposeInMainWorld("__CLEVO_ELECTRON__", {
     hide: () => ipcRenderer.invoke("clevo:window", "hide"),
     show: () => ipcRenderer.invoke("clevo:window", "show"),
     close: () => ipcRenderer.invoke("clevo:window", "close"),
+    setCloseBehavior: (behavior) =>
+      ipcRenderer.invoke("clevo:window", "set-close-behavior", behavior),
     onResized: (handler) => {
       const listener = () => handler();
       ipcRenderer.on("clevo:window-resized", listener);

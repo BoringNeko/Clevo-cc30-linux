@@ -73,6 +73,7 @@ if (exposed) {
     "hide",
     "show",
     "close",
+    "setCloseBehavior",
     "onResized",
   ]) {
     check(typeof api.window?.[method] === "function", `missing api.window.${method}`);

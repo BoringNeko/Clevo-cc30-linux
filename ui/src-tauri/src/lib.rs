@@ -85,6 +85,7 @@ pub fn run() {
             commands::tauri_commands::load_logo,
             commands::tauri_commands::clear_logo,
             commands::tauri_commands::read_image_path,
+            commands::tauri_commands::set_close_behavior,
             commands::tauri_commands::show_main_window,
             commands::tauri_commands::hide_main_window,
             commands::tauri_commands::quit_app,
@@ -103,7 +104,7 @@ pub fn run() {
             // running for its tray icon. Quitting is explicit (the tray's "退出"
             // item or the frontend's quit command).
             tauri::RunEvent::ExitRequested { api, code, .. } => {
-                if code.is_none() {
+                if code.is_none() && !commands::should_quit_on_close() {
                     api.prevent_exit();
                 }
             }
@@ -112,9 +113,13 @@ pub fn run() {
                 event: tauri::WindowEvent::CloseRequested { api, .. },
                 ..
             } => {
-                api.prevent_close();
-                if let Some(window) = tauri::Manager::get_webview_window(app, &label) {
-                    let _ = window.hide();
+                if commands::should_quit_on_close() {
+                    app.exit(0);
+                } else {
+                    api.prevent_close();
+                    if let Some(window) = tauri::Manager::get_webview_window(app, &label) {
+                        let _ = window.hide();
+                    }
                 }
             }
             _ => {}

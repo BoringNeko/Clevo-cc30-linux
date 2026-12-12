@@ -40,6 +40,7 @@ import {
   readCompatibilityPrefs,
   useAppearance,
   useBlurPreference,
+  useCloseBehavior,
   writeCompatibilityPrefs,
   type CompatibilityPrefs,
 } from "./hooks/useAppSettings";
@@ -76,6 +77,7 @@ export default function App() {
   const { wallpaper, palette, isCustom, setWallpaperFromFile, resetWallpaper } = useWallpaper();
   const { blurEnabled, setting: blurSetting, setSetting: setBlurSetting } = useBlurPreference();
   const { appearance, update: updateAppearance } = useAppearance();
+  const { closeBehavior, setCloseBehavior } = useCloseBehavior();
   const { logo, isCustom: logoIsCustom, setLogoFromFile, resetLogo } = useLogo(appearance.logoPath);
   const [compat, setCompat] = useState<CompatibilityPrefs>(readCompatibilityPrefs);
 
@@ -363,7 +365,7 @@ export default function App() {
               >
                 {PAGE_TITLES[active]}
               </Typography>
-              <WindowControls />
+              <WindowControls closeBehavior={closeBehavior} />
             </Box>
 
             {error && (
@@ -527,6 +529,8 @@ export default function App() {
           onLogoReset={resetLogo}
           compatibility={compat}
           onCompatibilityChange={updateCompat}
+          closeBehavior={closeBehavior}
+          onCloseBehaviorChange={setCloseBehavior}
           onResize={resizeWindow}
         />
       </Box>

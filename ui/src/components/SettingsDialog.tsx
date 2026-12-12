@@ -19,8 +19,7 @@ import { SlideDialog } from "./SlideDialog";
 import { useTheme } from "@mui/material/styles";
 import { rgbString, type ExtractedPalette } from "../lib/color";
 import { enterAnimation } from "../motion";
-import type { BlurSetting } from "../hooks/useAppSettings";
-import type { CompatibilityPrefs } from "../hooks/useAppSettings";
+import type { BlurSetting, CloseBehavior, CompatibilityPrefs } from "../hooks/useAppSettings";
 import type { Appearance } from "../theme";
 
 const SECTIONS = [
@@ -52,6 +51,9 @@ interface SettingsDialogProps {
   /** Backend / software-rendering prefs (applied on next launch). */
   compatibility: CompatibilityPrefs;
   onCompatibilityChange: (value: CompatibilityPrefs) => void;
+  /** What closing the main window does (`"tray"` or `"quit"`). */
+  closeBehavior?: CloseBehavior;
+  onCloseBehaviorChange?: (value: CloseBehavior) => void;
   /** Resize the app window (no-op outside Tauri). */
   onResize: (width: number, height: number) => void;
 }
@@ -81,6 +83,8 @@ export function SettingsDialog({
   onLogoReset,
   compatibility,
   onCompatibilityChange,
+  closeBehavior = "tray",
+  onCloseBehaviorChange,
   onResize,
 }: SettingsDialogProps) {
   const [active, setActive] = useState<SectionId>("personalization");
@@ -230,7 +234,11 @@ export function SettingsDialog({
                 ) : active === "keyboard" ? (
                   <KeyboardSection open={open} />
                 ) : (
-                  <ApplicationSection onQuit={onClose} />
+                  <ApplicationSection
+                    onQuit={onClose}
+                    closeBehavior={closeBehavior}
+                    onCloseBehaviorChange={onCloseBehaviorChange}
+                  />
                 )}
             </Box>
           </Box>
