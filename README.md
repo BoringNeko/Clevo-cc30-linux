@@ -63,7 +63,7 @@
   内核 `platform_profile` 与四种性能模式共用写入路径，桌面切换会同步到 daemon。
   使用和真机验收见 [`docs/power.md`](docs/power.md)。
 - **桌面 UI**：React 前端，Tauri 2（默认）或 Electron 两个壳均可运行，只经 D-Bus
-  通信；玻璃拟态仪表盘、自绘标题栏、概览 / 风扇 / RGB / 电源与电池页面、CPU/GPU 硬件占用、内存与
+  通信；玻璃拟态仪表盘、自绘标题栏、概览 / 风扇 / RGB / 电源与电池 / 热键页面、CPU/GPU 硬件占用、内存与
   zram/swap、硬盘挂载占用、可拖拽编辑的风扇曲线、深浅色、自定义强调色/logo/壁纸、
   自绘取色器、显示设置（比例/分辨率/缩放，重启记忆）、动画速度与开关、兼容性选项。
   Electron 用于规避 WebKitGTK 在 NVIDIA 驱动上的崩溃，见
@@ -72,10 +72,11 @@
   关闭窗口即回到托盘，进程继续常驻。
 - **UI 登录自启动**：设置 / 应用程序中可开关，登录时仅驻留托盘；支持 Tauri 与
   Electron，配置属于当前用户，不需要 root。见 [`docs/autostart.md`](docs/autostart.md)。
-- **热键 / 宏集成 / XDG OSD**：`clevo-cc hotkey` 提供单次 `trigger`（直接对接 KDE/GNOME
-  快捷键、`keyd` 与 `kanata` 宏层）以及非阻塞只读 `evdev` 监听 `watch`，全部写动作经
-  `clevod` + PolicyKit（`cycle-perf` 永不自动切入 Mode 4）；OSD 走标准
-  `org.freedesktop.Notifications` 原地刷新，无桌面环境优雅降级为日志。见
+- **热键 / 宏集成 / XDG OSD**：控制中心侧边栏「热键」页支持直接点击录制实体组合键并实时
+  热重载全局监听（Tauri/Electron 双壳通用，关窗回托盘照常生效，默认键位同步 Windows
+  `Fn+1/3/Esc/*/+/-`）；`clevo-cc hotkey` 同步提供 `trigger`（对接 KDE/GNOME/`keyd`/`kanata`）
+  与 `watch`，全部写动作经 `clevod` + PolicyKit（`cycle-perf` 永不自动切入 Mode 4）；OSD 走
+  标准 `org.freedesktop.Notifications` 原地刷新，无桌面环境优雅降级为日志。见
   [`docs/hotkeys.md`](docs/hotkeys.md)。
 - **只读诊断**：`clevo-cc --transport dbus doctor` 检查硬件、服务、权限和配置，
   连接失败也输出完整报告与修复建议；支持 `--json`。见 [`docs/doctor.md`](docs/doctor.md)。

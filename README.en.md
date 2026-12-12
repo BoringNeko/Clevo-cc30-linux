@@ -69,7 +69,7 @@ UI added.
   battery. See [`docs/power.md`](docs/power.md).
 - **Desktop UI**: a React frontend that runs under either **Tauri 2** (default)
   or **Electron**, talking only over D-Bus; glass dashboard, custom title bar, an
-  overview, fan, RGB and power pages, an editable fan curve, light/dark themes,
+  overview, fan, RGB, power and hotkeys pages, an editable fan curve, light/dark themes,
   custom accent colour/logo/wallpaper, a
   built-in colour picker, display settings (aspect ratio / resolution / zoom, all
   remembered across restarts) and compatibility options. Electron avoids the
@@ -90,12 +90,15 @@ UI added.
 - **Login autostart**: a switch in Settings > Application starts the current
   user's UI in the tray at login, with no main window. Both shells support it;
   see [`docs/autostart.md`](docs/autostart.md).
-- **Hotkeys, macros & XDG OSD**: `clevo-cc hotkey` provides one-shot `trigger`
-  commands (for KDE/GNOME shortcuts, `keyd`, and `kanata`) plus a non-blocking
-  read-only Linux `evdev` watcher (`watch`). Writes stay authorized through
-  `clevod` and PolicyKit (`cycle-perf` never auto-enters Mode 4), and XDG
-  `org.freedesktop.Notifications` OSD popups degrade cleanly to logs when
-  headless. See [`docs/hotkeys.md`](docs/hotkeys.md).
+- **Hotkeys, macros & XDG OSD**: the sidebar **Hotkeys** page lets you record
+  physical key chords in-UI with live-reloading read-only `evdev` listening
+  across both Tauri and Electron shells (defaults mirror Windows Clevo
+  `Fn+1/3/Esc/*/+/-` using `Super+Alt`, and keep working while minimised to the
+  tray). `clevo-cc hotkey` also offers one-shot `trigger` commands (for
+  KDE/GNOME shortcuts, `keyd`, and `kanata`) and standalone `watch`. Writes stay
+  authorized through `clevod` and PolicyKit (`cycle-perf` never auto-enters Mode
+  4), and XDG `org.freedesktop.Notifications` OSD popups degrade cleanly to logs
+  when headless. See [`docs/hotkeys.md`](docs/hotkeys.md).
 - **Read-only diagnostics**: `clevo-cc --transport dbus doctor` checks hardware,
   services, permissions and configuration, including a full report on connection
   failures and structured `--json` output. See [`docs/doctor.md`](docs/doctor.md).
