@@ -72,6 +72,11 @@
   关闭窗口即回到托盘，进程继续常驻。
 - **UI 登录自启动**：设置 / 应用程序中可开关，登录时仅驻留托盘；支持 Tauri 与
   Electron，配置属于当前用户，不需要 root。见 [`docs/autostart.md`](docs/autostart.md)。
+- **热键 / 宏集成 / XDG OSD**：`clevo-cc hotkey` 提供单次 `trigger`（直接对接 KDE/GNOME
+  快捷键、`keyd` 与 `kanata` 宏层）以及非阻塞只读 `evdev` 监听 `watch`，全部写动作经
+  `clevod` + PolicyKit（`cycle-perf` 永不自动切入 Mode 4）；OSD 走标准
+  `org.freedesktop.Notifications` 原地刷新，无桌面环境优雅降级为日志。见
+  [`docs/hotkeys.md`](docs/hotkeys.md)。
 - **只读诊断**：`clevo-cc --transport dbus doctor` 检查硬件、服务、权限和配置，
   连接失败也输出完整报告与修复建议；支持 `--json`。见 [`docs/doctor.md`](docs/doctor.md)。
 - **安全默认**：写入默认关闭；`acpi_call` 传输只读；未验证的固件常量明确标注。
@@ -156,6 +161,7 @@ UI 的「电源与电池」页左侧显示外接电源与桌面模式，右侧�
 | [`docs/porting-checklist.md`](docs/porting-checklist.md) | 新机型 DSDT 校对指南与兼容性提报模板 |
 | [`docs/desktop-ui.md`](docs/desktop-ui.md) | 桌面 UI 页面、设置与托盘使用说明 |
 | [`docs/autostart.md`](docs/autostart.md) | UI 登录自启动与仅驻留托盘 |
+| [`docs/hotkeys.md`](docs/hotkeys.md) | 热键、keyd/kanata 宏集成与 XDG OSD |
 | [`docs/electron.md`](docs/electron.md) | Electron 壳：架构、构建与安装 |
 
 ## 补充

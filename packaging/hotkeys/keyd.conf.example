@@ -1,0 +1,28 @@
+# Example /etc/keyd/default.conf snippet for clevo-cc-linux (WP4)
+#
+# keyd runs at the evdev/uinput layer and handles low-level remapping and macros
+# without requiring a custom filter driver in clevo-cc-linux.
+#
+# Pair this file with either:
+#   1) Desktop shortcuts (KDE/GNOME) bound to prog1..prog4 / F13..F16 calling:
+#        clevo-cc --transport dbus hotkey trigger <action> --apply --osd
+#   2) `clevo-cc --transport dbus hotkey watch --apply` with `devices = ["keyd"]`
+#      and matching `key = "KEY_PROG1"` entries in ~/.config/clevo-cc/hotkeys.toml.
+
+[ids]
+*
+
+[main]
+# Example: hold RightAlt as a Clevo function/macro layer.
+rightalt = layer(clevo)
+
+[clevo]
+# Trigger standard keys consumed by `clevo-cc hotkey watch` or desktop shortcuts:
+p = prog1        # -> cycle-perf
+f = prog2        # -> toggle-fan-max
+k = prog3        # -> toggle-kbd-backlight
+c = prog4        # -> open-ui
+s = f13          # -> show-status
+
+# Example text/key macro handled natively by keyd (no separate macro engine needed):
+m = macro(C-S-t 100ms enter)

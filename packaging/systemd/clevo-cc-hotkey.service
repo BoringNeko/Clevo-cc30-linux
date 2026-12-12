@@ -1,0 +1,17 @@
+[Unit]
+Description=Clevo Control Center hotkey listener and XDG OSD bridge
+Documentation=man:clevo-cc(1)
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+# Reads ~/.config/clevo-cc/hotkeys.toml (or built-in defaults if absent).
+# Requires read access to /dev/input/event* (typically membership in the `input` group).
+# Hardware writes still go through `clevod` over D-Bus and PolicyKit.
+ExecStart=/usr/bin/clevo-cc --transport dbus hotkey watch --apply
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=graphical-session.target

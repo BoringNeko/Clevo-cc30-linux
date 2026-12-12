@@ -90,6 +90,12 @@ UI added.
 - **Login autostart**: a switch in Settings > Application starts the current
   user's UI in the tray at login, with no main window. Both shells support it;
   see [`docs/autostart.md`](docs/autostart.md).
+- **Hotkeys, macros & XDG OSD**: `clevo-cc hotkey` provides one-shot `trigger`
+  commands (for KDE/GNOME shortcuts, `keyd`, and `kanata`) plus a non-blocking
+  read-only Linux `evdev` watcher (`watch`). Writes stay authorized through
+  `clevod` and PolicyKit (`cycle-perf` never auto-enters Mode 4), and XDG
+  `org.freedesktop.Notifications` OSD popups degrade cleanly to logs when
+  headless. See [`docs/hotkeys.md`](docs/hotkeys.md).
 - **Read-only diagnostics**: `clevo-cc --transport dbus doctor` checks hardware,
   services, permissions and configuration, including a full report on connection
   failures and structured `--json` output. See [`docs/doctor.md`](docs/doctor.md).
@@ -187,6 +193,7 @@ optional unsupported features are skipped. The default mock backend stays offlin
 | [`docs/porting-checklist.md`](docs/porting-checklist.md) | New-model DSDT porting checklist and report template (Chinese) |
 | [`docs/desktop-ui.md`](docs/desktop-ui.md) | Desktop UI pages, settings and tray guide (Chinese) |
 | [`docs/autostart.md`](docs/autostart.md) | Tray-only UI login autostart |
+| [`docs/hotkeys.md`](docs/hotkeys.md) | Hotkeys, keyd/kanata integration and XDG OSD (Chinese) |
 | [`docs/electron.md`](docs/electron.md) | Electron shell: architecture, build, install |
 
 ## Notes

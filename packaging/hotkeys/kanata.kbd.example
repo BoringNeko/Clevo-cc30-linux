@@ -1,0 +1,23 @@
+;; Example kanata configuration snippet for clevo-cc-linux (WP4)
+;;
+;; Kanata handles key remapping, tap-hold chords, and macros natively.
+;; Pair with `clevo-cc --transport dbus hotkey watch --apply` (set
+;; `devices = ["kanata"]` in ~/.config/clevo-cc/hotkeys.toml) or bind the
+;; emitted F13-F17 keys in KDE/GNOME shortcuts to `clevo-cc --transport dbus
+;; hotkey trigger <action> --apply --osd`.
+
+(defcfg
+  process-unmapped-keys yes
+)
+
+(defsrc
+  ralt p f k c s
+)
+
+(deflayer base
+  (layer-while-held clevo) p f k c s
+)
+
+(deflayer clevo
+  _ f13 f14 f15 f16 f17
+)

@@ -43,6 +43,7 @@ clevo-cc --transport dbus --dbus-session doctor
 - 当前进程的 UID/GID/组、有效访问权限及安装器 udev 规则。
 - D-Bus 连接、服务名称所有者、守护进程缓存状态、能力、键盘可用性、显卡 MUX（`daemon.mux`）及电源子系统（`daemon.power`）。
 - systemd 单元、D-Bus/PolicyKit 文件，以及配置目录、TOML 类型和 schema 兼容性。
+- 热键与 OSD 状态：`hotkey.config`（`hotkeys.toml` schema 与绑定校验）、`hotkey.evdev`（不打开设备节点检查候选键盘只读权限）与 `hotkey.osd`（无激活探测 `org.freedesktop.Notifications`）。详见 [hotkeys.md](hotkeys.md)。
 
 配置检查复用 `clevod` 的解析器；旧 schema 的迁移只发生在内存中。
 权限检查使用有效进程身份并考虑 ACL，不尝试向 sysfs/hidraw 写入数据。

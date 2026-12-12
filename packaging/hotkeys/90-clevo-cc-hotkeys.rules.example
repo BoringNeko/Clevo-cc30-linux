@@ -1,0 +1,24 @@
+// OPTIONAL PolicyKit rule example for passwordless hotkey switching.
+//
+// NOT installed automatically. Review before copying to:
+//   /etc/polkit-1/rules.d/90-clevo-cc-hotkeys.rules
+//
+// Scope: allows an active local desktop user in the `wheel` (Arch/Fedora) or
+// `sudo` (Debian/Ubuntu) group to switch performance mode, fan mode, and
+// keyboard backlight via hotkeys without repeating the admin password prompt.
+// High-risk actions (set-mux-mode, set-fan-curve, set-charge-thresholds) remain
+// strictly gated by the default `auth_admin_keep` policy.
+
+polkit.addRule(function(action, subject) {
+    var allowedActions = [
+        "org.clevo.CC.set-perf-mode",
+        "org.clevo.CC.set-fan-mode",
+        "org.clevo.CC.set-keyboard"
+    ];
+    if (allowedActions.indexOf(action.id) >= 0 &&
+        subject.local &&
+        subject.active &&
+        (subject.isInGroup("wheel") || subject.isInGroup("sudo"))) {
+        return polkit.Result.YES;
+    }
+});

@@ -58,6 +58,7 @@
 | 标准充电阈值 | 已实现；本机无标准接口 | 本机使用下列原生通道；提供标准 start/end threshold 的其他机型需单独真机验收 |
 | 原生 FlexiCharger | ✅ 读写、窗口对照、关闭恢复与重启重放已验证 | 接电 93% 时 80–90% 停充 / 95–100% 充电；2026-12-13 已验证 `80–90% enabled=1` 跨重启重放无报错及 `--enabled false` 立即恢复充电（`0 → 897000 µA`）；固定窗口自然充停周期因电池老化待健康电池验收，失败恢复已离线验证 |
 | 桌面电源模式 | ✅ KDE 双向联动已验证；GNOME 待验收 | 2026-11-25，KDE 切节能后控制中心自动跟随，控制中心切均衡后 KDE 自动跟随；内核与持久化值一致。见 `power.md` |
+| 热键 / 宏集成 / XDG OSD | ✅ 已实现并完成离线与 D-Bus 集成测试 | `clevo-cc hotkey` 支持单次 `trigger`（对接 KDE/GNOME/`keyd`/`kanata`）与纯安全 Rust 非阻塞只读 `evdev` `watch`；全部写动作经 `clevod` + PolicyKit 且默认 dry-run，`cycle-perf` 永不自动切入 Mode 4；XDG `org.freedesktop.Notifications` 原地刷新 OSD 与无桌面优雅降级已通过私有总线集成测试。见 [hotkeys.md](hotkeys.md) |
 | 超频 | ❌ 不在二期范围 | 不提供频率或电压写入 |
 
 > 写入相关的语义细节（整表替换、read-modify-write、成功码 `0x14`）见

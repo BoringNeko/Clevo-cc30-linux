@@ -54,6 +54,10 @@ clevo\-cc \-\-transport dbus mux set hybrid \-\-apply
 clevo\-cc config validate
 clevo\-cc config export \-\-output backup.toml
 clevo\-cc config import backup.toml \-\-apply
+clevo\-cc hotkey list
+clevo\-cc hotkey init\-config
+clevo\-cc \-\-transport dbus hotkey trigger cycle\-perf \-\-apply \-\-osd
+clevo\-cc \-\-transport dbus hotkey watch \-\-apply
 .fi
 .SH DIAGNOSTICS
 .B doctor
@@ -147,6 +151,18 @@ to
 and replayed on the next daemon start, so a custom curve survives a reboot. The
 EC forgets it on power loss; the daemon re-sends command 14 and then selects
 .BR custom .
+.SH HOTKEYS AND OSD
+.B hotkey
+exposes single-shot triggers
+(\fBtrigger\fR, suitable for KDE/GNOME shortcuts, \fBkeyd\fR, or \fBkanata\fR)
+and a non-blocking read-only Linux \fBevdev\fR watcher (\fBwatch\fR).
+All hardware writes go through
+.BR clevod (8)
+over D-Bus with PolicyKit and stay dry-run unless
+.B \-\-apply
+is passed; \fBcycle-perf\fR never auto-enters EC Mode 4.
+OSD feedback uses XDG \fBorg.freedesktop.Notifications\fR with in-place
+replacement and gracefully degrades to plain logs in headless sessions.
 .SH SAFETY
 Writes need
 .B \-\-apply
