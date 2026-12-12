@@ -156,6 +156,37 @@ write_file() {
 
 usage() { sed -n '2,40p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
+# Remove any existing clevo-cc DKMS registrations before adding the new version.
+#
+# Upgrading across versions (e.g. 0.2.4 -> 0.2.5) leaves the old version's
+# unversioned `clevo-cc.ko.zst` under `/lib/modules/<kver>/updates/dkms/`,
+# which causes `dkms install` to abort with "already installed (unversioned
+# module)" and leaves stale versions behind to fail on future kernel upgrades.
+#
+# DKMS_SRC_ROOT is a test seam; production always uses /usr/src.
+remove_existing_dkms_versions() {
+    local target_version="$1"
+    local src_root="${DKMS_SRC_ROOT:-/usr/src}"
+    local versions old_ver
+
+    # Handle both DKMS v3 (`clevo-cc/0.2.4, ...`) and v2 (`clevo-cc, 0.2.4, ...`).
+    versions="$(dkms status -m clevo-cc 2>/dev/null \
+        | sed -n -E 's|^clevo-cc[/,][[:space:]]*([^,:[[:space:]]+).*|\1|p' \
+        | sort -u || true)"
+
+    while IFS= read -r old_ver; do
+        [[ -n "$old_ver" ]] || continue
+        [[ "$old_ver" =~ ^[A-Za-z0-9._+-]+$ ]] || continue
+        if [[ "$old_ver" != "$target_version" ]]; then
+            log "removing previous DKMS version clevo-cc/${old_ver}"
+        fi
+        dkms remove -m clevo-cc -v "$old_ver" --all 2>/dev/null || true
+        if [[ "$old_ver" != "$target_version" && -d "${src_root}/clevo-cc-${old_ver}" ]]; then
+            rm -rf "${src_root:?}/clevo-cc-${old_ver}"
+        fi
+    done <<< "$versions"
+}
+
 # Reload the loaded clevo-cc module when it does not match the installed one.
 #
 # `modprobe` is a no-op for an already-loaded module, so an upgrade used to
@@ -254,10 +285,14 @@ if (( WITH_DRIVER )); then
             rm -f "${src}/clevo-cc.ko" "${src}/"*.o "${src}/"*.mod* \
                   "${src}/Module.symvers" "${src}/modules.order"
             sed -i "s/@VERSION@/${VERSION}/g" "${src}/dkms.conf"
-            dkms remove -m clevo-cc -v "${VERSION}" --all 2>/dev/null || true
+            if [[ -z "$DESTDIR" ]]; then
+                remove_existing_dkms_versions "${VERSION}"
+            else
+                dkms remove -m clevo-cc -v "${VERSION}" --all 2>/dev/null || true
+            fi
             dkms add -m clevo-cc -v "${VERSION}"
             dkms build -m clevo-cc -v "${VERSION}"
-            dkms install -m clevo-cc -v "${VERSION}"
+            dkms install --force -m clevo-cc -v "${VERSION}"
 
             # Make the running module match the one just installed.
             if [[ -z "$DESTDIR" ]]; then

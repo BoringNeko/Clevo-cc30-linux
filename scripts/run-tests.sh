@@ -140,6 +140,11 @@ try scripts/tests-install-restart.sh
 step "Packaging: install.sh driver-reload logic"
 try scripts/tests-install-driver-reload.sh
 
+# Upgrading across versions must remove older DKMS registrations and pass
+# --force so unversioned clevo-cc.ko.zst files do not abort installation.
+step "Packaging: install.sh DKMS upgrade logic"
+try scripts/tests-install-dkms-upgrade.sh
+
 # A running desktop UI holds its own executable open; the installer must stop it
 # before copying, or the copy dies with ETXTBSY and leaves a half-updated tree.
 step "Packaging: install.sh UI-replace logic"
