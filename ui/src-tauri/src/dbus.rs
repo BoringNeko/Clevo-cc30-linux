@@ -346,6 +346,19 @@ impl DaemonClient {
         Ok(())
     }
 
+    /// Read firmware capabilities (`GetCapabilities`), including supported performance modes.
+    pub fn capabilities(&self) -> Result<clevo_proto::Capabilities, UiError> {
+        let json: String = self
+            .proxy()?
+            .call_method("GetCapabilities", &())?
+            .body()
+            .deserialize()
+            .map_err(|e| UiError {
+                message: format!("could not decode capabilities reply: {e}"),
+            })?;
+        serde_json::from_str(&json).map_err(UiError::from)
+    }
+
     /// Read the full cached snapshot without invoking hardware reads.
     pub fn snapshot(&self) -> Result<FanSnapshot, UiError> {
         let fan_count: u8 = self.prop("FanCount")?;

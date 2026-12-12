@@ -18,6 +18,7 @@ pub mod assets;
 pub mod autostart;
 pub mod commands;
 pub mod dbus;
+pub mod hotkeys;
 pub mod launch_env;
 pub mod prefs;
 pub mod serve;
@@ -71,6 +72,12 @@ pub fn run() {
             commands::tauri_commands::set_launch_prefs,
             commands::tauri_commands::get_autostart,
             commands::tauri_commands::set_autostart,
+            commands::tauri_commands::get_hotkeys,
+            commands::tauri_commands::save_hotkeys,
+            commands::tauri_commands::reset_hotkeys,
+            commands::tauri_commands::trigger_hotkey_action,
+            commands::tauri_commands::set_hotkey_recording,
+            commands::tauri_commands::rescan_hotkey_devices,
             commands::tauri_commands::save_wallpaper,
             commands::tauri_commands::load_wallpaper,
             commands::tauri_commands::clear_wallpaper,
@@ -86,6 +93,7 @@ pub fn run() {
             // The tray icon lives for the whole process; its menu carries the
             // performance switcher, "open control center" and "quit".
             tray::build_tray(app.handle())?;
+            hotkeys::start_for_tauri(app.handle().clone());
             Ok(())
         })
         .build(context)

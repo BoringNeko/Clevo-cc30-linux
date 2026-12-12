@@ -164,6 +164,32 @@ pub fn set_autostart(enabled: bool) -> Result<bool, String> {
     crate::autostart::set(enabled)
 }
 
+pub fn get_hotkeys() -> Result<crate::hotkeys::HotkeySnapshot, String> {
+    crate::hotkeys::get_snapshot()
+}
+
+pub fn save_hotkeys(
+    request: crate::hotkeys::HotkeySaveRequest,
+) -> Result<crate::hotkeys::HotkeySnapshot, String> {
+    crate::hotkeys::save_settings(request)
+}
+
+pub fn reset_hotkeys() -> Result<crate::hotkeys::HotkeySnapshot, String> {
+    crate::hotkeys::reset_defaults()
+}
+
+pub fn trigger_hotkey_action(action: String) -> Result<String, String> {
+    crate::hotkeys::trigger_action(&action)
+}
+
+pub fn set_hotkey_recording(recording: bool) -> Result<(), String> {
+    crate::hotkeys::set_recording(recording)
+}
+
+pub fn rescan_hotkey_devices() -> Result<crate::hotkeys::HotkeySnapshot, String> {
+    crate::hotkeys::rescan_devices()
+}
+
 // --- Wallpaper and logo persistence -----------------------------------------
 
 use base64::Engine;
@@ -359,6 +385,38 @@ pub mod tauri_commands {
     #[tauri::command]
     pub fn set_autostart(enabled: bool) -> Result<bool, String> {
         super::set_autostart(enabled)
+    }
+
+    #[tauri::command]
+    pub fn get_hotkeys() -> Result<crate::hotkeys::HotkeySnapshot, String> {
+        super::get_hotkeys()
+    }
+
+    #[tauri::command]
+    pub fn save_hotkeys(
+        request: crate::hotkeys::HotkeySaveRequest,
+    ) -> Result<crate::hotkeys::HotkeySnapshot, String> {
+        super::save_hotkeys(request)
+    }
+
+    #[tauri::command]
+    pub fn reset_hotkeys() -> Result<crate::hotkeys::HotkeySnapshot, String> {
+        super::reset_hotkeys()
+    }
+
+    #[tauri::command]
+    pub fn trigger_hotkey_action(action: String) -> Result<String, String> {
+        super::trigger_hotkey_action(action)
+    }
+
+    #[tauri::command]
+    pub fn set_hotkey_recording(recording: bool) -> Result<(), String> {
+        super::set_hotkey_recording(recording)
+    }
+
+    #[tauri::command]
+    pub fn rescan_hotkey_devices() -> Result<crate::hotkeys::HotkeySnapshot, String> {
+        super::rescan_hotkey_devices()
     }
 
     #[tauri::command]

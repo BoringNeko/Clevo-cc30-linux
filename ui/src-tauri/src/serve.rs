@@ -33,6 +33,7 @@ pub fn run() -> std::io::Result<()> {
 
     println!("CLEVO_CC_BACKEND {port} {token}");
     std::io::stdout().flush()?;
+    crate::hotkeys::start_for_serve();
 
     for stream in listener.incoming() {
         match stream {
@@ -200,6 +201,27 @@ fn dispatch(command: &str, args: &Value) -> Result<Value, String> {
                 .ok_or_else(|| "missing boolean argument: enabled".to_string())?;
             ok(commands::set_autostart(enabled)?)
         }
+        "get_hotkeys" => ok(commands::get_hotkeys()?),
+        "save_hotkeys" => {
+            let request = args
+                .get("request")
+                .cloned()
+                .ok_or_else(|| "missing request".to_string())?;
+            let request: crate::hotkeys::HotkeySaveRequest = serde_json::from_value(request)
+                .map_err(|e| format!("invalid hotkey request: {e}"))?;
+            ok(commands::save_hotkeys(request)?)
+        }
+        "reset_hotkeys" => ok(commands::reset_hotkeys()?),
+        "trigger_hotkey_action" => ok(commands::trigger_hotkey_action(str_arg(args, "action")?)?),
+        "set_hotkey_recording" => {
+            let recording = args
+                .get("recording")
+                .and_then(Value::as_bool)
+                .ok_or_else(|| "missing boolean argument: recording".to_string())?;
+            commands::set_hotkey_recording(recording)?;
+            Ok(Value::Null)
+        }
+        "rescan_hotkey_devices" => ok(commands::rescan_hotkey_devices()?),
         "set_launch_prefs" => {
             let prefs = args
                 .get("prefs")

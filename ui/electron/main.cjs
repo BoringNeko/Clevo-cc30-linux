@@ -114,6 +114,20 @@ async function startBackend() {
   const { port, token } = await waitForHandshake(backend);
   backendPort = port;
   backendToken = token;
+  let eventBuf = "";
+  backend.stdout.on("data", (chunk) => {
+    eventBuf += chunk.toString("utf8");
+    const lines = eventBuf.split("\n");
+    eventBuf = lines.pop() || "";
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (line === "CLEVO_CC_EVENT show_main_window") {
+        showWindow();
+      } else if (line === "CLEVO_CC_EVENT refresh_tray") {
+        void refreshTray();
+      }
+    }
+  });
   backend.on("exit", () => {
     if (!quitting) {
       // The backend is the only thing that talks to hardware; without it the

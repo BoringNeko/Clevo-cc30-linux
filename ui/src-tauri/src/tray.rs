@@ -145,6 +145,10 @@ static TRAY: Mutex<Option<TrayState>> = Mutex::new(None);
 /// The whole menu is re-attached rather than having a label mutated: an
 /// AppIndicator's menu is rendered by the host, which does not reliably pick up
 /// an in-place label change (see the module docs).
+pub fn refresh_tray_mode(app: &AppHandle, active: Option<u8>) {
+    refresh_menu(app, active);
+}
+
 fn refresh_menu(app: &AppHandle, active: Option<u8>) {
     let Ok(mut guard) = TRAY.lock() else {
         return;
@@ -184,13 +188,8 @@ fn build_menu(app: &AppHandle, active: Option<u8>) -> tauri::Result<Menu<Wry>> {
         .iter()
         .map(|i| i as &dyn IsMenuItem<Wry>)
         .collect();
-    let perf = Submenu::with_id_and_items(
-        app,
-        "perf-submenu",
-        PERF_SUBMENU_TITLE,
-        true,
-        &perf_refs,
-    )?;
+    let perf =
+        Submenu::with_id_and_items(app, "perf-submenu", PERF_SUBMENU_TITLE, true, &perf_refs)?;
 
     let show = MenuItem::with_id(app, "show", "打开控制中心", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
@@ -232,13 +231,9 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    
 
     #[test]
     fn only_the_active_mode_is_marked() {
@@ -321,8 +316,6 @@ mod tests {
         }
     }
 
-    
-
     /// The menu must contain the five modes (exactly one marked), a separator,
     /// and the two actions, in that order.
     #[test]
@@ -336,7 +329,10 @@ mod tests {
             .collect();
         // Each call marks its own value, so all five are active in this probe;
         // the point is that the marker is applied to a single known value.
-        assert_eq!(labels.iter().filter(|l| marked(l)).count(), PERF_MODES.len());
+        assert_eq!(
+            labels.iter().filter(|l| marked(l)).count(),
+            PERF_MODES.len()
+        );
         assert!(labels[0].contains("静音"));
         assert!(labels[2].contains("性能"));
         assert!(labels[4].contains("增强"));

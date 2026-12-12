@@ -23,7 +23,14 @@ function setup() {
 
 describe("Sidebar", () => {
   it("offers an RGB page alongside overview and fans", () => {
-    expect(NAV.map((item) => item.id)).toEqual(["overview", "fans", "rgb", "power"]);
+    expect(NAV.map((item) => item.id)).toEqual(["overview", "fans", "rgb", "power", "hotkeys"]);
+  });
+
+  it("renders a navigable hotkeys entry", async () => {
+    const user = userEvent.setup();
+    const { onNavigate } = setup();
+    await user.click(screen.getByRole("button", { name: "热键" }));
+    expect(onNavigate).toHaveBeenCalledWith("hotkeys");
   });
 
   it("renders a navigable RGB entry", async () => {
