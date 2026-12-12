@@ -4,8 +4,9 @@
 > 详细 DSDT/EC 逆向背景与实测数据亦同步记录于 [`docs/hardware-notes.md`](hardware-notes.md#19-ec-mode-4-12125--0x42-and-h2ram-0x6b0x73-readback)。
 
 > [!WARNING]
-> **硬件前提与安全默认**
+> **硬件前提、BIOS 前置配置与安全默认**
 > - Mode 4 会绕过 EC 固件写死的 `180 W` 整机降功保护（`_Q6C`），**仅限已更换 230 W 及以上电源适配器**的机器使用；180 W 原装电源请勿在 Mode 4 下长期高负载烤机。
+> - 单独开启 Mode 4 只绕过 EC 的 `_Q6C` 180 W 降功陷阱；若需完整释放 GPU 140 W 与 230 W+ 整机功耗，需先按 [clevo-ec-mode4-switcher](https://github.com/BoringNeko/clevo-ec-mode4-switcher) 的「第一步：BIOS 隐藏菜单完整调整清单（SREP 解锁）」完成可逆 NVRAM 参数配置（零刷机）。
 > - 遵循「安全默认」原则：桌面（KDE/GNOME）`platform_profile = performance` 始终写入普通性能档（`2`）。Mode 4 仅作为显式可选档位出现在控制中心 UI（**`Boost`**）、托盘菜单（**`增强`**）以及 CLI/sysfs（**`mode4`** / `66`）。
 
 ---

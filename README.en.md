@@ -155,6 +155,17 @@ battery readings and charge controls on the right. Thresholds do not actively
 discharge a battery already above the stop percentage. A KDE plugged-in icon
 does not prove charging current; see [`docs/power.md`](docs/power.md).
 
+## EC Mode 4 (`Boost` / `增强`) Prerequisites
+
+The optional **`Boost`** performance mode in the UI (labelled **`增强`** in the tray menu and `mode4` / `0x42` in CLI and sysfs) activates the firmware's native EC Mode 4 (`121/25 = 0x42`), bypassing the EC's hardcoded 180 W system power throttle (`_Q6C`) and enabling the stronger EC Boost fan curve. Before using it, make sure the following prerequisites are met (see [clevo-ec-mode4-switcher](https://github.com/BoringNeko/clevo-ec-mode4-switcher) for the full BIOS checklist and reverse-engineering background):
+
+- **230 W+ power adapter**: **do not** run sustained heavy or dual-stress loads in Mode 4 on the stock 180 W adapter, as bypassing the 180 W throttle can overheat or damage an undersized power brick.
+- **BIOS hidden power-limit setup (no firmware flashing)**: Mode 4 alone only bypasses the EC `_Q6C` 180 W trap; to unlock the full 140 W GPU and 230 W+ combined envelope, first apply the reversible NVRAM settings from the SREP hidden-menu checklist in [clevo-ec-mode4-switcher](https://github.com/BoringNeko/clevo-ec-mode4-switcher) (GPU `TGP/DB Control` / `Baseline TGP on AC`, CPU/system `Psys PL1/PL2`, and platform `Platform PL1/PL2` / `PSYS PMax Power`).
+- **Hardware & cooling**: verified on COLORFUL P15 23 (Clevo `V25xRNx`, BIOS `1.07.09COLO1`); check your DSDT first on other Clevo models and ensure adequate airflow.
+- **Safe by default**: desktop `platform_profile = performance` still writes normal performance mode (`2`) and never enters Mode 4 automatically; selecting Performance in the desktop power widget exits Mode 4 back to `2`.
+
+See [`docs/mode4.md`](docs/mode4.md) for protocol details, H2RAM readback (`ec_perf_reg`), and verification commands.
+
 ## Documentation
 
 Run `clevo-cc --transport dbus doctor` for read-only hardware, service, permission
@@ -169,6 +180,7 @@ optional unsupported features are skipped. The default mock backend stays offlin
 | [`docs/install.md`](docs/install.md) | Install / upgrade / uninstall |
 | [`docs/doctor.md`](docs/doctor.md) | Read-only diagnostics, JSON reports and exit status (Chinese) |
 | [`docs/power.md`](docs/power.md) | Battery controls, desktop profiles and hardware acceptance (Chinese) |
+| [`docs/mode4.md`](docs/mode4.md) | EC Mode 4 (`0x42` / `Boost`) and H2RAM readback (Chinese) |
 | [`docs/support-matrix.md`](docs/support-matrix.md) | Support matrix and distribution notes |
 | [`docs/desktop-ui.md`](docs/desktop-ui.md) | Desktop UI pages, settings and tray guide (Chinese) |
 | [`docs/autostart.md`](docs/autostart.md) | Tray-only UI login autostart |

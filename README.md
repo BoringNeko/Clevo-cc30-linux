@@ -131,6 +131,17 @@ UI 的「电源与电池」页左侧显示外接电源与桌面模式，右侧�
 阈值不会把已有的高电量主动降到停止百分比。KDE 的外接电源图标与实际充电状态
 可能不同，排查方法见 [`docs/power.md`](docs/power.md)。
 
+## EC Mode 4（`Boost` / `增强`）前置要求
+
+控制中心性能模式中的 **`Boost`**（托盘菜单显示为 **`增强`**，CLI/sysfs 名称为 `mode4`，命令值 `121/25 = 0x42`）用于激活蓝天固件原生 EC Mode 4，绕过 EC 硬编码的 180 W 整机降功保护（`_Q6C`）并启用更强的 EC Boost 风扇曲线。使用前需满足以下前置要求（完整 BIOS 隐藏菜单参数清单与逆向原理见 [clevo-ec-mode4-switcher](https://github.com/BoringNeko/clevo-ec-mode4-switcher)）：
+
+- **230 W 及以上电源适配器**：原装 180 W 电源**严禁**开启 Mode 4 进行长期高负载/双烤，以免绕过 180 W 保护导致适配器过热或损坏。
+- **BIOS 隐藏功耗墙前置配置（零刷机）**：单独开启 Mode 4 仅解除 EC 的 `_Q6C` 180 W 降功陷阱；若需完整释放 GPU 140 W 与 230 W+ 整机功耗，需先按 [clevo-ec-mode4-switcher](https://github.com/BoringNeko/clevo-ec-mode4-switcher) 的 SREP 隐藏菜单清单调整可逆 NVRAM 参数（GPU `TGP/DB Control` / `Baseline TGP on AC`、CPU/整机 `Psys PL1/PL2`、平台 `Platform PL1/PL2` 与 `PSYS PMax Power`）。
+- **机型与散热**：已在 COLORFUL P15 23（Clevo `V25xRNx`，BIOS `1.07.09COLO1`）实测通过；其他蓝天模具请先核对 DSDT 并确保底部进风散热良好。
+- **安全默认**：桌面（KDE/GNOME）的 `platform_profile = performance` 仍写入普通性能档（`2`），不会自动进入 Mode 4；处于 Mode 4 时在桌面切「高性能」会自动退出回普通性能档。
+
+详细协议、H2RAM 状态回读（`ec_perf_reg`）与实机验收命令见 [`docs/mode4.md`](docs/mode4.md)。
+
 ## 文档
 
 | 文档 | 内容 |
@@ -139,6 +150,7 @@ UI 的「电源与电池」页左侧显示外接电源与桌面模式，右侧�
 | [`docs/install.md`](docs/install.md) | 安装 / 升级 / 卸载 |
 | [`docs/doctor.md`](docs/doctor.md) | 只读诊断、JSON 报告与退出码 |
 | [`docs/power.md`](docs/power.md) | 电池状态、充电阈值和桌面电源模式 |
+| [`docs/mode4.md`](docs/mode4.md) | EC Mode 4（`0x42` / `Boost`）与 H2RAM 状态回读 |
 | [`docs/support-matrix.md`](docs/support-matrix.md) | 支持矩阵与发行版适配 |
 | [`docs/desktop-ui.md`](docs/desktop-ui.md) | 桌面 UI 页面、设置与托盘使用说明 |
 | [`docs/autostart.md`](docs/autostart.md) | UI 登录自启动与仅驻留托盘 |
