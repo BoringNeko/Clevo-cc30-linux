@@ -1385,5 +1385,13 @@ before the first write.
 - **AC unplug/replug**: unplugging and reconnecting the 230 W adapter kept
   `EC[0x01D9] = 0x81`, `platform_profile = performance`, with no spurious
   `clevod` writes.
+- **End-to-end installed acceptance (`clevo-cc` + `clevod` + CLI + Electron UI)**:
+  module load probed `EC H2RAM perf register available (0x81 -> mode4)` with no
+  cold-boot `platform_profile` read error; `profile set 66 --apply`,
+  `clevod.toml` (`perf_mode = 66`), `doctor` (`driver.ec_perf_reg`), UI `Boost`
+  and tray `增强` all matched; KDE's `Performance` slider exited Mode 4 back to
+  `0x84 performance`; cold boot (S5) and `systemctl suspend` resume both
+  preserved `mode4` / `0x81 mode4`, with `clevod` logging `PrepareForSleep(false)`
+  2 s replay and 15 s delayed H2RAM recheck (`confirmed EC state mode=66`).
 
 See [docs/mode4.md](mode4.md) for usage and acceptance checks.

@@ -71,9 +71,12 @@ cat /sys/class/platform-profile/platform-profile-0/profile  # 预期: performanc
 clevo-cc --transport dbus doctor | grep -E "ec_perf_reg|perf_mode"
 ```
 
-### 2026-12-12 真机前置实测摘要（COLORFUL P15 23 / `1.07.09COLO1` / `7.3.8-arch1-1`）
+### 2026-12-12 真机实测与全链路验收摘要（COLORFUL P15 23 / `1.07.09COLO1` / `7.3.8-arch1-1`）
 
 - **H2RAM 读回与切换**：`0x84`（`& 0x0D == 0x04`）→ 下发 `0x19000042` 返回 `0x79` → `0x81`（`& 0x0D == 0x01`）→ 恢复 `2` 回到 `0x84`。
 - **230 W 双烤对照**：`0x84` 整机超 180 W 约 6 秒后触发 `_Q6C`，`enforced.power.limit` 跌回 `85.0 W` 锁死；`0x81` 下整机持续 **250 W**（CPU ~73 W + GPU ~140 W），`enforced.power.limit` 稳定维持 `140.0 W`，GPU ~80–81 °C。
 - **风扇曲线独立性**：先 `custom` 后切 `0x42` 不改写命令 13 曲线也不退出 `custom`；Mode 4 下切换 `auto`（启用 EC Boost 曲线）与 `custom` 均保持 `0x81`。
 - **插拔电源**：拔电后再插回 230 W 电源，`EC[0x01D9]` 维持 `0x81`。
+- **驱动 / daemon / CLI / `doctor`**：`clevo-cc` 启动探针识别 `EC H2RAM perf register available (0x81 -> mode4)` 且不再出现 `platform_profile: Failed to get profile` 报错；`profile set 66 --apply`、持久化 `perf_mode = 66` 与 `doctor`（`driver.ec_perf_reg: raw=0x81 mask=0x01 (mode4, EC Mode 4 active)`）全部通过。
+- **UI / 托盘与 KDE 联动**：Electron 控制中心整行 **`Boost`** 按钮（含 230 W 提示）及托盘 **`增强`** 高亮正常；KDE 电源滑块切「高性能」正确退出 Mode 4 回到 `performance`（`0x84`）。
+- **冷重启与休眠唤醒重放**：关机冷重启后 `clevod` 自动恢复 `mode4`（`0x81`）并在 15 s 后 `delayed perf_mode recheck confirmed EC state mode=66`；`systemctl suspend` 唤醒触发 `PrepareForSleep(false)` 2 s 重放与 15 s 延迟 H2RAM 复检确认 `mode=66`，`perf_mode` 与 `ec_perf_reg` 保持 `mode4` / `0x81 mode4`。
