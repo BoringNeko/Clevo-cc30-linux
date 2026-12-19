@@ -1,0 +1,97 @@
+pkgbase = clevo-cc-linux-bin
+	pkgdesc = Clevo Control Center 3.0 for Linux (prebuilt binaries; DCHU/ACPI fan, performance, RGB, MUX, battery)
+	pkgver = 0.2.7
+	pkgrel = 1
+	url = https://github.com/BoringNeko/Clevo-cc30-linux
+	arch = x86_64
+	license = MIT
+	license = Apache-2.0
+	license = GPL-2.0-only
+	noextract = clevo-cc-linux_0.2.7-1_amd64.deb
+	noextract = clevo-cc-linux-dkms_0.2.7-1_amd64.deb
+	noextract = clevo-cc-linux-ui_0.2.7-1_amd64.deb
+	noextract = clevo-cc-ui-electron-0.2.7-x86_64.AppImage
+	options = !strip
+	options = !debug
+	source = https://github.com/BoringNeko/Clevo-cc30-linux/releases/download/v0.2.7/clevo-cc-linux_0.2.7-1_amd64.deb
+	source = https://github.com/BoringNeko/Clevo-cc30-linux/releases/download/v0.2.7/clevo-cc-linux-dkms_0.2.7-1_amd64.deb
+	source = https://github.com/BoringNeko/Clevo-cc30-linux/releases/download/v0.2.7/clevo-cc-linux-ui_0.2.7-1_amd64.deb
+	source = https://github.com/BoringNeko/Clevo-cc30-linux/releases/download/v0.2.7/clevo-cc-ui-electron-0.2.7-x86_64.AppImage
+	sha256sums = ce520c50d5f14ec33d979aa0a3257aa500ab48d6536d7b836a9b82466f3af33e
+	sha256sums = 92f20dd7678450eea9fbe30f8ab64a3f60553a5ad665410f80f0a0ab32e0edc3
+	sha256sums = d6e36ff0c05524cd5034f7916e10065f2f33aa5f8d2f44bbdbacf8f897404907
+	sha256sums = 2f672de6772c2492009963e1b964dadc52ff2421b8cbb061328b045e5b2e061c
+
+pkgname = clevo-cc-linux-bin
+	pkgdesc = Clevo Control Center 3.0 for Linux: daemon, CLI, and DKMS driver (prebuilt)
+	install = clevo-cc-linux.install
+	license = MIT
+	license = Apache-2.0
+	license = GPL-2.0-only
+	depends = dbus
+	depends = dkms
+	depends = gcc-libs
+	depends = glibc
+	depends = polkit
+	depends = systemd-libs
+	optdepends = linux-headers: build the clevo-cc DKMS module for the default kernel (or install headers matching your kernel)
+	optdepends = acpi_call-dkms: read-only fallback backend when the clevo-cc driver is absent
+	optdepends = clevo-cc-linux-ui-bin: Tauri 2 desktop UI (prebuilt)
+	optdepends = clevo-cc-linux-ui-electron-bin: Electron desktop UI (prebuilt, recommended on NVIDIA GPUs)
+	provides = clevo-cc-linux=0.2.7
+	conflicts = clevo-cc-linux
+
+pkgname = clevo-cc-linux-ui-bin
+	pkgdesc = Clevo Control Center 3.0 desktop UI (Tauri 2 / WebKitGTK, prebuilt)
+	license = MIT
+	license = Apache-2.0
+	depends = clevo-cc-linux-bin=0.2.7
+	depends = cairo
+	depends = dbus
+	depends = gcc-libs
+	depends = gdk-pixbuf2
+	depends = glib2
+	depends = glibc
+	depends = gtk3
+	depends = hicolor-icon-theme
+	depends = libayatana-appindicator
+	depends = libsoup3
+	depends = webkit2gtk-4.1
+	optdepends = clevo-cc-linux-ui-electron-bin: Electron UI alternative (avoids WebKitGTK issues on NVIDIA)
+	provides = clevo-cc-linux-ui=0.2.7
+	conflicts = clevo-cc-linux-ui
+
+pkgname = clevo-cc-linux-ui-electron-bin
+	pkgdesc = Clevo Control Center 3.0 desktop UI (Electron shell, prebuilt, recommended on NVIDIA)
+	license = MIT
+	license = Apache-2.0
+	license = LicenseRef-Chromium
+	depends = clevo-cc-linux-bin=0.2.7
+	depends = alsa-lib
+	depends = at-spi2-core
+	depends = cairo
+	depends = dbus
+	depends = expat
+	depends = gcc-libs
+	depends = glib2
+	depends = glibc
+	depends = gtk3
+	depends = hicolor-icon-theme
+	depends = libcups
+	depends = libdrm
+	depends = libx11
+	depends = libxcb
+	depends = libxcomposite
+	depends = libxdamage
+	depends = libxext
+	depends = libxfixes
+	depends = libxkbcommon
+	depends = libxrandr
+	depends = mesa
+	depends = nspr
+	depends = nss
+	depends = pango
+	depends = systemd-libs
+	optdepends = libayatana-appindicator: system tray icon support on some desktop environments
+	provides = clevo-cc-linux-ui-electron=0.2.7
+	conflicts = clevo-cc-linux-ui-electron

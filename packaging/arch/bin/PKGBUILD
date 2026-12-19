@@ -1,0 +1,241 @@
+# Maintainer: BoringNeko <noreply@github.com>
+# Prebuilt split AUR package for clevo-cc-linux (repackages GitHub Release artifacts):
+#   - clevo-cc-linux-bin              (daemon, CLI, DKMS kernel driver, systemd/D-Bus/Polkit/udev)
+#   - clevo-cc-linux-ui-bin           (Tauri 2 / WebKitGTK desktop UI)
+#   - clevo-cc-linux-ui-electron-bin  (Electron desktop UI with bundled runtime; recommended on NVIDIA)
+
+pkgbase=clevo-cc-linux-bin
+pkgname=(
+  'clevo-cc-linux-bin'
+  'clevo-cc-linux-ui-bin'
+  'clevo-cc-linux-ui-electron-bin'
+)
+pkgver=0.2.7
+pkgrel=1
+pkgdesc="Clevo Control Center 3.0 for Linux (prebuilt binaries; DCHU/ACPI fan, performance, RGB, MUX, battery)"
+arch=('x86_64')
+url="https://github.com/BoringNeko/Clevo-cc30-linux"
+license=('MIT' 'Apache-2.0' 'GPL-2.0-only')
+options=('!strip' '!debug')
+source=(
+  "${url}/releases/download/v${pkgver}/clevo-cc-linux_${pkgver}-1_amd64.deb"
+  "${url}/releases/download/v${pkgver}/clevo-cc-linux-dkms_${pkgver}-1_amd64.deb"
+  "${url}/releases/download/v${pkgver}/clevo-cc-linux-ui_${pkgver}-1_amd64.deb"
+  "${url}/releases/download/v${pkgver}/clevo-cc-ui-electron-${pkgver}-x86_64.AppImage"
+)
+noextract=(
+  "clevo-cc-linux_${pkgver}-1_amd64.deb"
+  "clevo-cc-linux-dkms_${pkgver}-1_amd64.deb"
+  "clevo-cc-linux-ui_${pkgver}-1_amd64.deb"
+  "clevo-cc-ui-electron-${pkgver}-x86_64.AppImage"
+)
+sha256sums=(
+  'ce520c50d5f14ec33d979aa0a3257aa500ab48d6536d7b836a9b82466f3af33e'
+  '92f20dd7678450eea9fbe30f8ab64a3f60553a5ad665410f80f0a0ab32e0edc3'
+  'd6e36ff0c05524cd5034f7916e10065f2f33aa5f8d2f44bbdbacf8f897404907'
+  '2f672de6772c2492009963e1b964dadc52ff2421b8cbb061328b045e5b2e061c'
+)
+
+prepare() {
+  rm -rf core dkms ui electron
+  mkdir -p core dkms ui electron
+
+  # Unpack each Debian archive into its own staging directory so data.tar.* files
+  # never overwrite each other.
+  bsdtar -xf "${srcdir}/clevo-cc-linux_${pkgver}-1_amd64.deb" -C core
+  bsdtar -xf core/data.tar.* -C core
+
+  bsdtar -xf "${srcdir}/clevo-cc-linux-dkms_${pkgver}-1_amd64.deb" -C dkms
+  bsdtar -xf dkms/data.tar.* -C dkms
+
+  bsdtar -xf "${srcdir}/clevo-cc-linux-ui_${pkgver}-1_amd64.deb" -C ui
+  bsdtar -xf ui/data.tar.* -C ui
+
+  # Extract the Electron AppImage payload without requiring FUSE.
+  cp "${srcdir}/clevo-cc-ui-electron-${pkgver}-x86_64.AppImage" electron/app.AppImage
+  chmod 0755 electron/app.AppImage
+  ( cd electron && ./app.AppImage --appimage-extract >/dev/null )
+  rm -f electron/app.AppImage
+}
+
+package_clevo-cc-linux-bin() {
+  pkgdesc="Clevo Control Center 3.0 for Linux: daemon, CLI, and DKMS driver (prebuilt)"
+  license=('MIT' 'Apache-2.0' 'GPL-2.0-only')
+  depends=(
+    'dbus'
+    'dkms'
+    'gcc-libs'
+    'glibc'
+    'polkit'
+    'systemd-libs'
+  )
+  optdepends=(
+    'linux-headers: build the clevo-cc DKMS module for the default kernel (or install headers matching your kernel)'
+    'acpi_call-dkms: read-only fallback backend when the clevo-cc driver is absent'
+    'clevo-cc-linux-ui-bin: Tauri 2 desktop UI (prebuilt)'
+    'clevo-cc-linux-ui-electron-bin: Electron desktop UI (prebuilt, recommended on NVIDIA GPUs)'
+  )
+  provides=("clevo-cc-linux=${pkgver}")
+  conflicts=('clevo-cc-linux')
+  install=clevo-cc-linux.install
+
+  install -Dm755 "${srcdir}/core/usr/bin/clevod"   "${pkgdir}/usr/bin/clevod"
+  install -Dm755 "${srcdir}/core/usr/bin/clevo-cc" "${pkgdir}/usr/bin/clevo-cc"
+
+  # Daemon integration files.
+  install -d "${pkgdir}/etc/clevo-cc"
+  install -Dm644 "${srcdir}/core/usr/share/dbus-1/system.d/org.clevo.CC.conf" \
+      "${pkgdir}/usr/share/dbus-1/system.d/org.clevo.CC.conf"
+  install -Dm644 "${srcdir}/core/usr/share/polkit-1/actions/org.clevo.CC.policy" \
+      "${pkgdir}/usr/share/polkit-1/actions/org.clevo.CC.policy"
+  install -Dm644 "${srcdir}/core/usr/lib/systemd/system/clevod.service" \
+      "${pkgdir}/usr/lib/systemd/system/clevod.service"
+  install -Dm644 "${srcdir}/core/usr/lib/udev/rules.d/99-clevo-cc.rules" \
+      "${pkgdir}/usr/lib/udev/rules.d/99-clevo-cc.rules"
+  printf 'g clevo-cc -\n' | install -Dm644 /dev/stdin "${pkgdir}/usr/lib/sysusers.d/clevo-cc.conf"
+
+  # Man pages.
+  install -Dm644 "${srcdir}/core/usr/share/man/man8/clevod.8"   "${pkgdir}/usr/share/man/man8/clevod.8"
+  install -Dm644 "${srcdir}/core/usr/share/man/man1/clevo-cc.1" "${pkgdir}/usr/share/man/man1/clevo-cc.1"
+
+  # Kernel driver sources for DKMS.
+  install -d "${pkgdir}/usr/src/clevo-cc-${pkgver}"
+  cp -a --no-preserve=ownership "${srcdir}/dkms/usr/src/clevo-cc-${pkgver}/." "${pkgdir}/usr/src/clevo-cc-${pkgver}/"
+
+  # Licenses.
+  install -Dm644 "${srcdir}/core/usr/share/doc/clevo-cc-linux/copyright.MIT.txt" \
+      "${pkgdir}/usr/share/licenses/${pkgname}/MIT.txt"
+  install -Dm644 "${srcdir}/core/usr/share/doc/clevo-cc-linux/copyright.Apache-2.0.txt" \
+      "${pkgdir}/usr/share/licenses/${pkgname}/Apache-2.0.txt"
+  install -Dm644 "${srcdir}/core/usr/share/doc/clevo-cc-linux/copyright.GPL-2.0.txt" \
+      "${pkgdir}/usr/share/licenses/${pkgname}/GPL-2.0.txt"
+}
+
+package_clevo-cc-linux-ui-bin() {
+  pkgdesc="Clevo Control Center 3.0 desktop UI (Tauri 2 / WebKitGTK, prebuilt)"
+  license=('MIT' 'Apache-2.0')
+  depends=(
+    "clevo-cc-linux-bin=${pkgver}"
+    'cairo'
+    'dbus'
+    'gcc-libs'
+    'gdk-pixbuf2'
+    'glib2'
+    'glibc'
+    'gtk3'
+    'hicolor-icon-theme'
+    'libayatana-appindicator'
+    'libsoup3'
+    'webkit2gtk-4.1'
+  )
+  optdepends=(
+    'clevo-cc-linux-ui-electron-bin: Electron UI alternative (avoids WebKitGTK issues on NVIDIA)'
+  )
+  provides=("clevo-cc-linux-ui=${pkgver}")
+  conflicts=('clevo-cc-linux-ui')
+
+  install -Dm755 "${srcdir}/ui/usr/bin/clevo-cc-ui" "${pkgdir}/usr/bin/clevo-cc-ui"
+  install -Dm644 "${srcdir}/ui/usr/share/applications/org.clevo.cc.ui.desktop" \
+      "${pkgdir}/usr/share/applications/org.clevo.cc.ui.desktop"
+
+  for px in 32 64 128 256; do
+    local src_icon="${srcdir}/ui/usr/share/icons/hicolor/${px}x${px}/apps/org.clevo.cc.ui.png"
+    [[ -f "${src_icon}" ]] && install -Dm644 "${src_icon}" \
+      "${pkgdir}/usr/share/icons/hicolor/${px}x${px}/apps/org.clevo.cc.ui.png"
+  done
+
+  install -Dm644 "${srcdir}/core/usr/share/doc/clevo-cc-linux/copyright.MIT.txt" \
+      "${pkgdir}/usr/share/licenses/${pkgname}/MIT.txt"
+  install -Dm644 "${srcdir}/core/usr/share/doc/clevo-cc-linux/copyright.Apache-2.0.txt" \
+      "${pkgdir}/usr/share/licenses/${pkgname}/Apache-2.0.txt"
+}
+
+package_clevo-cc-linux-ui-electron-bin() {
+  pkgdesc="Clevo Control Center 3.0 desktop UI (Electron shell, prebuilt, recommended on NVIDIA)"
+  license=('MIT' 'Apache-2.0' 'LicenseRef-Chromium')
+  depends=(
+    "clevo-cc-linux-bin=${pkgver}"
+    'alsa-lib'
+    'at-spi2-core'
+    'cairo'
+    'dbus'
+    'expat'
+    'gcc-libs'
+    'glib2'
+    'glibc'
+    'gtk3'
+    'hicolor-icon-theme'
+    'libcups'
+    'libdrm'
+    'libx11'
+    'libxcb'
+    'libxcomposite'
+    'libxdamage'
+    'libxext'
+    'libxfixes'
+    'libxkbcommon'
+    'libxrandr'
+    'mesa'
+    'nspr'
+    'nss'
+    'pango'
+    'systemd-libs'
+  )
+  optdepends=(
+    'libayatana-appindicator: system tray icon support on some desktop environments'
+  )
+  provides=("clevo-cc-linux-ui-electron=${pkgver}")
+  conflicts=('clevo-cc-linux-ui-electron')
+
+  local appdir="${pkgdir}/usr/lib/clevo-cc-ui-electron"
+  install -d "${appdir}"
+  cp -a --no-preserve=ownership "${srcdir}/electron/squashfs-root/." "${appdir}/"
+
+  # Remove AppImage-specific wrappers/symlinks that do not belong under /usr/lib.
+  rm -rf \
+    "${appdir}/AppRun" \
+    "${appdir}/.DirIcon" \
+    "${appdir}/clevo-cc-ui-electron.desktop" \
+    "${appdir}/clevo-cc-ui-electron.png" \
+    "${appdir}/usr"
+
+  # --appimage-extract creates 0700 directories; normalize permissions for all users.
+  chmod -R u=rwX,go=rX "${appdir}"
+  chmod 0755 "${appdir}/clevo-cc-ui-electron" "${appdir}/resources/clevo-cc-ui"
+  [[ -f "${appdir}/chrome-sandbox" ]] && chmod 4755 "${appdir}/chrome-sandbox"
+
+  cat <<'EOF' | install -Dm755 /dev/stdin "${pkgdir}/usr/bin/clevo-cc-ui-electron"
+#!/usr/bin/sh
+exec /usr/lib/clevo-cc-ui-electron/clevo-cc-ui-electron "$@"
+EOF
+
+  cat <<'EOF' | install -Dm644 /dev/stdin "${pkgdir}/usr/share/applications/org.clevo.cc.ui.electron.desktop"
+[Desktop Entry]
+Type=Application
+Name=Clevo Control Center (Electron)
+GenericName=Fan and Performance Control
+Comment=Monitor fans and switch fan/performance modes
+Exec=clevo-cc-ui-electron
+Icon=org.clevo.cc.ui.electron
+Terminal=false
+Categories=System;HardwareSettings;Settings;
+Keywords=fan;thermal;performance;clevo;
+StartupNotify=true
+StartupWMClass=clevo-cc-ui-electron
+EOF
+
+  for px in 32 64 128 256; do
+    local src_icon="${srcdir}/electron/squashfs-root/usr/share/icons/hicolor/${px}x${px}/apps/clevo-cc-ui-electron.png"
+    [[ -f "${src_icon}" ]] && install -Dm644 "${src_icon}" \
+      "${pkgdir}/usr/share/icons/hicolor/${px}x${px}/apps/org.clevo.cc.ui.electron.png"
+  done
+
+  install -Dm644 "${srcdir}/core/usr/share/doc/clevo-cc-linux/copyright.MIT.txt" \
+      "${pkgdir}/usr/share/licenses/${pkgname}/MIT.txt"
+  install -Dm644 "${srcdir}/core/usr/share/doc/clevo-cc-linux/copyright.Apache-2.0.txt" \
+      "${pkgdir}/usr/share/licenses/${pkgname}/Apache-2.0.txt"
+  [[ -f "${appdir}/LICENSE.electron.txt" ]] && install -Dm644 "${appdir}/LICENSE.electron.txt" \
+      "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE.electron.txt"
+  [[ -f "${appdir}/LICENSES.chromium.html" ]] && install -Dm644 "${appdir}/LICENSES.chromium.html" \
+      "${pkgdir}/usr/share/licenses/${pkgname}/LICENSES.chromium.html"
+}
