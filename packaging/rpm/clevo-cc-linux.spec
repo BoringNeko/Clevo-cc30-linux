@@ -31,6 +31,12 @@ Requires:       dbus
 Requires:       polkit
 Requires:       dkms
 Requires:       kmod
+%if %{with_ui}
+# Tauri's tray-icon dlopens libappindicator at runtime, so rpmbuild's automatic
+# ELF dependency scan cannot see it. Recommends keeps non-Fedora RPM distros
+# installable while giving Fedora/Nobara a working system tray out of the box.
+Recommends:     libayatana-appindicator-gtk3
+%endif
 
 %description
 Privileged daemon and CLI for reading fan speed and controlling the fan and
@@ -48,6 +54,7 @@ cargo build --release --locked -p clevod -p clevo-cc-cli
 %install
 install -Dm755 target/release/clevod   %{buildroot}%{_bindir}/clevod
 install -Dm755 target/release/clevo-cc %{buildroot}%{_bindir}/clevo-cc
+install -d %{buildroot}%{_sysconfdir}/clevo-cc
 install -Dm644 packaging/dbus/org.clevo.CC.conf     %{buildroot}%{_sysconfdir}/dbus-1/system.d/org.clevo.CC.conf
 install -Dm644 packaging/polkit/org.clevo.CC.policy %{buildroot}%{_datadir}/polkit-1/actions/org.clevo.CC.policy
 install -Dm644 packaging/systemd/clevod.service     %{buildroot}/usr/lib/systemd/system/clevod.service
@@ -80,6 +87,14 @@ if [ -x ui/src-tauri/target/release/clevo-cc-ui ]; then
 fi
 
 %post
+getent group clevo-cc >/dev/null 2>&1 || groupadd -r clevo-cc >/dev/null 2>&1 || :
+# Remove any older clevo-cc DKMS versions left behind by a previous release.
+for d in /var/lib/dkms/clevo-cc/*; do
+  [ -d "$d" ] && [ ! -L "$d" ] || continue
+  old_ver="$(basename "$d")"
+  [ "$old_ver" = "%{version}" ] && continue
+  dkms remove -m clevo-cc -v "$old_ver" --all >/dev/null 2>&1 || :
+done
 # Build and install the module for the running kernel, if DKMS is present.
 dkms add -m clevo-cc -v %{version} >/dev/null 2>&1 || :
 if [ -d "/lib/modules/$(uname -r)/build" ]; then
@@ -88,10 +103,17 @@ if [ -d "/lib/modules/$(uname -r)/build" ]; then
   modprobe clevo-cc >/dev/null 2>&1 || :
 fi
 systemctl daemon-reload >/dev/null 2>&1 || :
+busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 || :
 /usr/bin/udevadm control --reload-rules >/dev/null 2>&1 || :
+/usr/bin/udevadm trigger --subsystem-match=platform >/dev/null 2>&1 || :
+systemctl try-restart clevod.service >/dev/null 2>&1 || :
 
 %preun
-if [ $1 -eq 0 ]; then systemctl disable --now clevod.service >/dev/null 2>&1 || :; fi
+if [ $1 -eq 0 ]; then
+  systemctl disable --now clevod.service >/dev/null 2>&1 || :
+  modprobe -r clevo-cc >/dev/null 2>&1 || :
+  dkms remove -m clevo-cc -v %{version} --all >/dev/null 2>&1 || :
+fi
 
 %postun
 systemctl daemon-reload >/dev/null 2>&1 || :
@@ -109,6 +131,7 @@ dkms install -m clevo-cc -v %{version} >/dev/null 2>&1 || :
 %if %{with_ui}
 %{_bindir}/clevo-cc-ui
 %endif
+%dir %{_sysconfdir}/clevo-cc
 %config(noreplace) %{_sysconfdir}/dbus-1/system.d/org.clevo.CC.conf
 %{_datadir}/polkit-1/actions/org.clevo.CC.policy
 /usr/lib/systemd/system/clevod.service

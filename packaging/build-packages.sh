@@ -79,10 +79,11 @@ deb_stage_main() {
     local root="$1"
     install -Dm755 "${REPO_ROOT}/target/release/clevod"   "$root/usr/bin/clevod"
     install -Dm755 "${REPO_ROOT}/target/release/clevo-cc" "$root/usr/bin/clevo-cc"
+    install -d "$root/etc/clevo-cc"
     install -Dm644 "${SCRIPT_DIR}/dbus/org.clevo.CC.conf"     "$root/usr/share/dbus-1/system.d/org.clevo.CC.conf"
     install -Dm644 "${SCRIPT_DIR}/polkit/org.clevo.CC.policy" "$root/usr/share/polkit-1/actions/org.clevo.CC.policy"
-    install -Dm644 "${SCRIPT_DIR}/systemd/clevod.service"     "$root/lib/systemd/system/clevod.service"
-    install -Dm644 "${SCRIPT_DIR}/udev/99-clevo-cc.rules"     "$root/lib/udev/rules.d/99-clevo-cc.rules"
+    install -Dm644 "${SCRIPT_DIR}/systemd/clevod.service"     "$root/usr/lib/systemd/system/clevod.service"
+    install -Dm644 "${SCRIPT_DIR}/udev/99-clevo-cc.rules"     "$root/usr/lib/udev/rules.d/99-clevo-cc.rules"
     install -Dm644 "${SCRIPT_DIR}/man/clevod.8"   "$root/usr/share/man/man8/clevod.8"
     install -Dm644 "${SCRIPT_DIR}/man/clevo-cc.1" "$root/usr/share/man/man1/clevo-cc.1"
     install -Dm644 "${REPO_ROOT}/LICENSES/MIT.txt"          "$root/usr/share/doc/clevo-cc-linux/copyright.MIT.txt"
@@ -92,7 +93,7 @@ deb_stage_main() {
 
 # Write a DEBIAN/control file.
 deb_control() {
-    local root="$1" name="$2" deps="$3" desc="$4"
+    local root="$1" name="$2" deps="$3" desc="$4" recommends="${5:-}"
     local size
     size="$(du -sk "$root" | cut -f1)"
     install -d "$root/DEBIAN"
@@ -103,6 +104,11 @@ Architecture: ${ARCH_DEB}
 Maintainer: BoringNeko <noreply@github.com>
 Installed-Size: ${size}
 Depends: ${deps}
+EOF
+    if [[ -n "$recommends" ]]; then
+        printf 'Recommends: %s\n' "$recommends" >> "$root/DEBIAN/control"
+    fi
+    cat >> "$root/DEBIAN/control" <<EOF
 Section: utils
 Priority: optional
 Homepage: https://github.com/BoringNeko/Clevo-cc30-linux
@@ -125,14 +131,17 @@ build_deb() {
     deb_control "$main" "clevo-cc-linux" \
         "dbus, polkitd | policykit-1, clevo-cc-linux-dkms" \
         "Clevo control center (fan and performance mode)"
-    # Enable the daemon and reload udev on install/removal.
+    # Ensure group/config, reload daemon/bus/udev, and restart an active clevod on upgrade.
     cat > "$main/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
 if [ "$1" = "configure" ]; then
+    getent group clevo-cc >/dev/null 2>&1 || groupadd -r clevo-cc >/dev/null 2>&1 || true
     systemctl daemon-reload >/dev/null 2>&1 || true
+    busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig >/dev/null 2>&1 || true
     /usr/bin/udevadm control --reload-rules >/dev/null 2>&1 || true
     /usr/bin/udevadm trigger --subsystem-match=platform >/dev/null 2>&1 || true
+    systemctl try-restart clevod.service >/dev/null 2>&1 || true
 fi
 exit 0
 EOF
@@ -200,8 +209,15 @@ EOF
             install -Dm644 "${REPO_ROOT}/ui/src-tauri/icons/${s}.png" \
                 "$ui/usr/share/icons/hicolor/${px}x${px}/apps/org.clevo.cc.ui.png"
         done
-        deb_control "$ui" "clevo-cc-linux-ui" "clevo-cc-linux" \
-            "Graphical control center for Clevo"
+        # Tauri links dynamically against WebKitGTK 4.1 / GTK3 / libsoup3 (and
+        # dlopens libayatana-appindicator3 for the system tray). Declare the
+        # runtime deps explicitly because dpkg-deb does not run dpkg-shlibdeps;
+        # the t64 alternatives keep the package installable across both Ubuntu
+        # 24.04+/Debian 13 and Debian 12/Ubuntu 22.04.
+        deb_control "$ui" "clevo-cc-linux-ui" \
+            "clevo-cc-linux, libwebkit2gtk-4.1-0, libgtk-3-0t64 | libgtk-3-0, libsoup-3.0-0, libgdk-pixbuf-2.0-0, libcairo2" \
+            "Graphical control center for Clevo" \
+            "libayatana-appindicator3-1 | libappindicator3-1"
         dpkg-deb --build --root-owner-group "$ui" \
             "${DIST}/clevo-cc-linux-ui_${PKGVER}-1_${ARCH_DEB}.deb"
     else

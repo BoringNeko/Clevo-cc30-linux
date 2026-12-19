@@ -17,10 +17,11 @@ override_dh_auto_test:
 override_dh_auto_install:
 	install -Dm755 target/release/clevod   debian/clevo-cc-linux/usr/bin/clevod
 	install -Dm755 target/release/clevo-cc debian/clevo-cc-linux/usr/bin/clevo-cc
+	install -d debian/clevo-cc-linux/etc/clevo-cc
 	install -Dm644 packaging/dbus/org.clevo.CC.conf     debian/clevo-cc-linux/usr/share/dbus-1/system.d/org.clevo.CC.conf
 	install -Dm644 packaging/polkit/org.clevo.CC.policy debian/clevo-cc-linux/usr/share/polkit-1/actions/org.clevo.CC.policy
-	install -Dm644 packaging/systemd/clevod.service     debian/clevo-cc-linux/lib/systemd/system/clevod.service
-	install -Dm644 packaging/udev/99-clevo-cc.rules     debian/clevo-cc-linux/lib/udev/rules.d/99-clevo-cc.rules
+	install -Dm644 packaging/systemd/clevod.service     debian/clevo-cc-linux/usr/lib/systemd/system/clevod.service
+	install -Dm644 packaging/udev/99-clevo-cc.rules     debian/clevo-cc-linux/usr/lib/udev/rules.d/99-clevo-cc.rules
 	install -Dm644 packaging/man/clevod.8   debian/clevo-cc-linux/usr/share/man/man8/clevod.8
 	install -Dm644 packaging/man/clevo-cc.1 debian/clevo-cc-linux/usr/share/man/man1/clevo-cc.1
 	# Optional UI: installed when a prebuilt binary is present.

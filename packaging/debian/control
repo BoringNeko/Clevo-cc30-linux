@@ -35,5 +35,6 @@ Description: clevo-cc ACPI platform driver (DKMS)
 Package: clevo-cc-linux-ui
 Architecture: amd64
 Depends: ${shlibs:Depends}, ${misc:Depends}, clevo-cc-linux
+Recommends: libayatana-appindicator3-1 | libappindicator3-1
 Description: Graphical control center for Clevo
  Tauri (GTK/WebKitGTK) desktop application for the clevo-cc-linux daemon.

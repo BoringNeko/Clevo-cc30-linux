@@ -18,18 +18,19 @@ endif
 
 KVER ?= $(if $(KERNELRELEASE),$(KERNELRELEASE),$(shell uname -r))
 KDIR ?= /lib/modules/$(KVER)/build
+_KDIR := $(if $(strip $(KDIR)),$(KDIR),/lib/modules/$(KVER)/build)
 
 # Auto-detect a Clang-built kernel when LLVM is not set on the command line.
 # CONFIG_CC_IS_CLANG is present in the kernel .config shipped by most distros.
 LLVM ?= $(shell \
-	if [ -r "$(KDIR)/.config" ] && grep -q '^CONFIG_CC_IS_CLANG=y' "$(KDIR)/.config"; then \
+	if [ -r "$(_KDIR)/.config" ] && grep -q '^CONFIG_CC_IS_CLANG=y' "$(_KDIR)/.config"; then \
 		echo 1; \
 	fi)
 
 .PHONY: all clean
 
 all:
-	$(MAKE) -C $(KDIR) M=$(CURDIR) $(if $(LLVM),LLVM=$(LLVM)) modules
+	$(MAKE) -C $(_KDIR) M=$(CURDIR) $(if $(LLVM),LLVM=$(LLVM)) modules
 
 clean:
-	$(MAKE) -C $(KDIR) M=$(CURDIR) clean
+	$(MAKE) -C $(_KDIR) M=$(CURDIR) clean

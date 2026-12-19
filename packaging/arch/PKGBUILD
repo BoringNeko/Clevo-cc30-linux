@@ -47,6 +47,7 @@ package() {
   install -Dm755 target/release/clevo-cc "${pkgdir}/usr/bin/clevo-cc"
 
   # Daemon integration files.
+  install -d "${pkgdir}/etc/clevo-cc"
   install -Dm644 packaging/dbus/org.clevo.CC.conf     "${pkgdir}/usr/share/dbus-1/system.d/org.clevo.CC.conf"
   install -Dm644 packaging/polkit/org.clevo.CC.policy "${pkgdir}/usr/share/polkit-1/actions/org.clevo.CC.policy"
   install -Dm644 packaging/systemd/clevod.service     "${pkgdir}/usr/lib/systemd/system/clevod.service"

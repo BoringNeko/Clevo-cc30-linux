@@ -6,7 +6,7 @@ After=multi-user.target systemd-modules-load.service
 # sysfs/hwmon backend (the write path); otherwise it falls back to the
 # read-only acpi_call backend. Neither module is mandatory.
 Wants=modprobe@clevo-cc.service
-After=modprobe@acpi_call.service
+After=modprobe@clevo-cc.service modprobe@acpi_call.service
 
 [Service]
 Type=simple
@@ -21,7 +21,9 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=no
-ReadWritePaths=/etc/clevo-cc
+# Auto-create /etc/clevo-cc and keep it writable under ProtectSystem=strict
+# even on fresh package installs before any config file exists.
+ConfigurationDirectory=clevo-cc
 # Permit driver controls and batteries' model-specific symlink targets despite
 # ProtectKernelTunables. Public write methods still require PolicyKit.
 ReadWritePaths=-/sys/class/power_supply
