@@ -10,7 +10,7 @@ import vm from "node:vm";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const source = fs.readFileSync(path.join(root, "ui/electron/main.cjs"), "utf8");
 
-async function launch({ tray = false, packaged = true, appImage, lock = true } = {}) {
+async function launch({ tray = false, packaged = true, appImage, launcherBin, lock = true } = {}) {
   const windows = [];
   const trays = [];
   const spawns = [];
@@ -88,7 +88,10 @@ async function launch({ tray = false, packaged = true, appImage, lock = true } =
     process: {
       argv: ["electron", "app", ...(tray ? ["--tray"] : [])],
       execPath: "/usr/lib/clevo-cc-ui-electron/clevo-cc-ui-electron",
-      env: appImage ? { APPIMAGE: appImage } : {},
+      env: {
+        ...(appImage ? { APPIMAGE: appImage } : {}),
+        ...(launcherBin ? { CLEVO_CC_UI_LAUNCHER_BIN: launcherBin } : {}),
+      },
       resourcesPath: "/resources",
       on: (event, fn) => signals.on(event, fn),
     },
@@ -129,6 +132,13 @@ assert.deepEqual(JSON.parse(normal.spawns[0].opts.env.CLEVO_CC_UI_LAUNCHER).args
 const image = await launch({ appImage: "/home/user/Control Center.AppImage" });
 assert.deepEqual(JSON.parse(image.spawns[0].opts.env.CLEVO_CC_UI_LAUNCHER), {
   executable: "/home/user/Control Center.AppImage", args: [],
+});
+const wrapped = await launch({
+  packaged: false,
+  launcherBin: "/usr/bin/clevo-cc-ui-electron",
+});
+assert.deepEqual(JSON.parse(wrapped.spawns[0].opts.env.CLEVO_CC_UI_LAUNCHER), {
+  executable: "/usr/bin/clevo-cc-ui-electron", args: [],
 });
 const duplicate = await launch({ lock: false });
 assert.equal(duplicate.spawns.length, 0);

@@ -106,9 +106,16 @@ async function startBackend() {
     stdio: ["ignore", "pipe", "inherit"],
     env: {
       ...process.env,
+      // CLEVO_CC_UI_LAUNCHER_BIN lets system-Electron wrappers (e.g. Arch AUR
+      // /usr/bin/clevo-cc-ui-electron) record the stable wrapper path for XDG
+      // autostart instead of a versioned /usr/lib/electronNN/electron binary.
       CLEVO_CC_UI_LAUNCHER: JSON.stringify({
-        executable: process.env.APPIMAGE || process.execPath,
-        args: process.env.APPIMAGE || app.isPackaged ? [] : [path.resolve(__dirname, "..")],
+        executable:
+          process.env.CLEVO_CC_UI_LAUNCHER_BIN || process.env.APPIMAGE || process.execPath,
+        args:
+          process.env.CLEVO_CC_UI_LAUNCHER_BIN || process.env.APPIMAGE || app.isPackaged
+            ? []
+            : [path.resolve(__dirname, "..")],
       }),
     },
   });
