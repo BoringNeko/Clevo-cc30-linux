@@ -69,6 +69,7 @@ fn optional_interfaces_are_skipped_and_rgb15_does_not_require_ite() {
     assert_eq!(check(&report, "driver.ec_perf_reg").status, Status::Skip);
     assert_eq!(check(&report, "driver.mux_status").status, Status::Skip);
     assert_eq!(check(&report, "dmi.support_tier").status, Status::Warn);
+    assert_eq!(check(&report, "kernel.lockdown").status, Status::Skip);
     assert_eq!(check(&report, "hotkey.config").status, Status::Skip);
     assert_eq!(check(&report, "hotkey.evdev").status, Status::Skip);
     assert_eq!(check(&report, "hotkey.osd").status, Status::Skip);
@@ -602,4 +603,85 @@ fn json_is_complete_and_exit_status_depends_on_failures_only() {
     assert_eq!(value["changes_made"], false);
     assert_eq!(value["summary"]["fail"], 1);
     assert_eq!(value["checks"][2]["suggestion"], "read logs");
+}
+
+#[test]
+fn doctor_reports_kernel_lockdown_and_mok_guidance() {
+    // Lockdown disabled -> Pass.
+    let unlocked = Fixture::new();
+    unlocked.put(
+        "/sys/kernel/security/lockdown",
+        "[none] integrity confidentiality\n",
+    );
+    let mut report = Report::new("Dbus");
+    unlocked
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let lockdown = check(&report, "kernel.lockdown");
+    assert_eq!(lockdown.status, Status::Pass);
+    assert!(lockdown.detail.contains("none"));
+    assert!(lockdown.suggestion.is_none());
+
+    // Lockdown integrity + clevo_cc absent -> Warn with MOK guidance.
+    let locked = Fixture::new();
+    locked.put(
+        "/sys/kernel/security/lockdown",
+        "none [integrity] confidentiality\n",
+    );
+    locked.put("/var/lib/dkms/mok.pub", "fake-der");
+    let mut report = Report::new("Dbus");
+    locked
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let lockdown = check(&report, "kernel.lockdown");
+    assert_eq!(lockdown.status, Status::Warn);
+    assert!(lockdown.detail.contains("integrity"));
+    assert!(lockdown.detail.contains("Key was rejected by service"));
+    assert!(lockdown
+        .suggestion
+        .as_deref()
+        .is_some_and(|s| s.contains("mokutil --import /var/lib/dkms/mok.pub")));
+
+    // Ubuntu/Pop!_OS shim-signed MOK fallback path when /var/lib/dkms/mok.pub is absent.
+    let ubuntu_locked = Fixture::new();
+    ubuntu_locked.put(
+        "/sys/kernel/security/lockdown",
+        "none integrity [confidentiality]\n",
+    );
+    ubuntu_locked.put("/var/lib/shim-signed/mok/MOK.der", "fake-der");
+    let mut report = Report::new("Dbus");
+    ubuntu_locked
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let lockdown = check(&report, "kernel.lockdown");
+    assert_eq!(lockdown.status, Status::Warn);
+    assert!(lockdown
+        .suggestion
+        .as_deref()
+        .is_some_and(|s| s.contains("mokutil --import /var/lib/shim-signed/mok/MOK.der")));
+
+    // Lockdown active + clevo_cc already loaded (MOK enrolled) -> Pass without nagging.
+    let enrolled = Fixture::new();
+    enrolled.put(
+        "/sys/kernel/security/lockdown",
+        "none [integrity] confidentiality\n",
+    );
+    fs::create_dir_all(enrolled.0.join("sys/module/clevo_cc")).unwrap();
+    let mut report = Report::new("Dbus");
+    enrolled
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    let lockdown = check(&report, "kernel.lockdown");
+    assert_eq!(lockdown.status, Status::Pass);
+    assert!(lockdown.detail.contains("clevo_cc is loaded"));
+    assert!(lockdown.suggestion.is_none());
+
+    // Malformed lockdown text -> Warn.
+    let malformed = Fixture::new();
+    malformed.put("/sys/kernel/security/lockdown", "unexpected\n");
+    let mut report = Report::new("Dbus");
+    malformed
+        .system(TransportChoice::Dbus)
+        .collect(Path::new("/missing.toml"), &mut report);
+    assert_eq!(check(&report, "kernel.lockdown").status, Status::Warn);
 }

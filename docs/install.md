@@ -422,6 +422,28 @@ echo max | sudo tee /sys/devices/platform/CLV0001:00/fan_mode
 
 若 `_DSM` 返回 `0x80000002`，驱动仍会加载但读取返回 `-EOPNOTSUPP`，查 `dmesg`。
 
+#### Secure Boot / 内核 Lockdown（`Key was rejected by service`）
+
+在开启 **UEFI Secure Boot** 或内核编译期强制锁定（如 Nobara `.eac.` 内核默认
+`CONFIG_LOCK_DOWN_KERNEL_FORCE_INTEGRITY=y`，`/sys/kernel/security/lockdown`
+显示 `[integrity]` / `[confidentiality]`）的系统上，DKMS 虽然会自动给
+`clevo-cc.ko` 签名，但在密钥未录入 UEFI MOK 信任环前，`modprobe clevo-cc` 会报
+`Key was rejected by service`。
+
+在已安装到硬盘的发行版上执行一次 MOK 录入并重启即可（后续内核升级由 DKMS
+复用同一密钥自动签名）：
+
+```bash
+# Fedora / Nobara / Debian / Ubuntu（DKMS v3 默认公钥路径）：
+sudo mokutil --import /var/lib/dkms/mok.pub
+# 若系统使用 Ubuntu shim-signed 密钥且上述文件不存在，改用：
+# sudo mokutil --import /var/lib/shim-signed/mok/MOK.der
+```
+
+按提示设置一次临时密码，重启后在蓝屏 **Enroll MOK** 菜单中确认导入即可；
+或在允许的环境中关闭 Secure Boot / 切换到未强制 Lockdown 的标准内核。
+也可以用 `clevo-cc --transport dbus doctor` 检查 `kernel.lockdown` 项确认当前状态。
+
 ---
 
 ## 3. 免 root 访问（可选）
@@ -630,6 +652,7 @@ sudo packaging/uninstall.sh --purge
 | CPU 温度不对/偏高 | 配置里 `cpu_tdp_class` 必须是本机 CPU 的 TDP 档（`35W`/`47W`/`65W`/`84W`/`91W`）。默认 `47W`（P15 23）；写错档位会得到错误的 CPU 温度 |
 | 想核对原始字节 | `cat /sys/devices/platform/CLV0001:00/raw_status`（命令 12 的原始 hex） |
 | DKMS 未随内核重编 | `dkms status`；确认 `linux-headers` 与 DKMS 服务已启用 |
+| `modprobe clevo-cc` 报 `Key was rejected by service` | Secure Boot 或内核 Lockdown（`cat /sys/kernel/security/lockdown`）拦截了未录入 MOK 的 DKMS 模块；执行 `sudo mokutil --import /var/lib/dkms/mok.pub` 并重启录入 MOK，或关闭 Secure Boot / 切换非强制 Lockdown 内核 |
 
 ---
 

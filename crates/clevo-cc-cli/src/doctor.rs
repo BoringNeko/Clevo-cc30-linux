@@ -388,6 +388,15 @@ fn probe_dbus(client: &DbusClient, selected: bool, report: &mut Report) {
     }
 }
 
+fn parse_lockdown_mode(text: &str) -> Option<&str> {
+    text.split_whitespace().find_map(|token| {
+        token
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            .filter(|mode| !mode.is_empty())
+    })
+}
+
 fn format_mux_status(mux: clevo_transport::MuxStatus) -> String {
     let current = clevo_transport::MuxMode::from_u8(mux.current_mode)
         .map_or("unknown", clevo_transport::MuxMode::as_str);
@@ -590,6 +599,7 @@ impl System {
             return;
         }
         self.kernel(report);
+        self.lockdown(report);
         self.dmi(report);
         let required = if self.choice == TransportChoice::Driver {
             Status::Fail
@@ -1018,6 +1028,74 @@ impl System {
         }
         let headers = self.path(format!("/lib/modules/{release}/build"));
         report.add("kernel.headers", if headers.is_dir() { Status::Pass } else { Status::Warn }, format!("{}: {}", headers.display(), if headers.is_dir() { "available" } else { "missing" }), if headers.is_dir() { "" } else { "Install headers matching the running kernel before rebuilding DKMS; if the kernel was upgraded, reboot into the matching installed kernel." });
+    }
+
+    fn lockdown(&self, report: &mut Report) {
+        let path = "/sys/kernel/security/lockdown";
+        match fs::read_to_string(self.path(path)) {
+            Ok(text) => match parse_lockdown_mode(&text) {
+                Some("none") => report.add(
+                    "kernel.lockdown",
+                    Status::Pass,
+                    format!("{path}: none (unsigned/local DKMS modules allowed)"),
+                    "",
+                ),
+                Some(mode @ ("integrity" | "confidentiality")) => {
+                    if self.path("/sys/module/clevo_cc").is_dir() {
+                        report.add(
+                            "kernel.lockdown",
+                            Status::Pass,
+                            format!(
+                                "{path}: {mode} (clevo_cc is loaded; module signature accepted)"
+                            ),
+                            "",
+                        );
+                    } else {
+                        let mok_pub = if self.path("/var/lib/dkms/mok.pub").exists() {
+                            "/var/lib/dkms/mok.pub"
+                        } else if self.path("/var/lib/shim-signed/mok/MOK.der").exists() {
+                            "/var/lib/shim-signed/mok/MOK.der"
+                        } else {
+                            "/var/lib/dkms/mok.pub"
+                        };
+                        report.add(
+                            "kernel.lockdown",
+                            Status::Warn,
+                            format!(
+                                "{path}: {mode}; clevo_cc is not loaded and unenrolled DKMS modules are rejected (Key was rejected by service)"
+                            ),
+                            &format!(
+                                "Enroll the DKMS MOK key once (`sudo mokutil --import {mok_pub}` and reboot to complete MOK enrollment), or disable Secure Boot / boot a kernel without forced lockdown. See docs/install.md."
+                            ),
+                        );
+                    }
+                }
+                Some(other) => report.add(
+                    "kernel.lockdown",
+                    Status::Warn,
+                    format!("{path}: unrecognized mode {other:?}"),
+                    "Inspect /sys/kernel/security/lockdown and journalctl -k -b.",
+                ),
+                None => report.add(
+                    "kernel.lockdown",
+                    Status::Warn,
+                    format!("{path}: malformed value {:?}", text.trim()),
+                    "Inspect /sys/kernel/security/lockdown and journalctl -k -b.",
+                ),
+            },
+            Err(error) if error.kind() == io::ErrorKind::NotFound => report.add(
+                "kernel.lockdown",
+                Status::Skip,
+                format!("{path}: not present (kernel lockdown LSM unavailable)"),
+                "",
+            ),
+            Err(error) => report.add(
+                "kernel.lockdown",
+                Status::Warn,
+                format!("{path}: {error}"),
+                "Check read permissions on /sys/kernel/security/lockdown.",
+            ),
+        }
     }
 
     fn keyboard(&self, report: &mut Report) {
