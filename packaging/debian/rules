@@ -41,14 +41,14 @@ override_dh_auto_install:
 # machine against the installed kernel headers.
 override_dh_install:
 	# Driver sources + dkms.conf into /usr/src/clevo-cc-<version>.
-	install -d debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.6
-	cp -a kernel/clevo-cc/. debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.6/
-	rm -f debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.6/*.ko \
-	      debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.6/*.o \
-	      debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.6/*.mod* \
-	      debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.6/Module.symvers \
-	      debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.6/modules.order
-	sed -i 's/@VERSION@/0.2.6/g' debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.6/dkms.conf
+	install -d debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.7
+	cp -a kernel/clevo-cc/. debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.7/
+	rm -f debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.7/*.ko \
+	      debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.7/*.o \
+	      debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.7/*.mod* \
+	      debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.7/Module.symvers \
+	      debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.7/modules.order
+	sed -i 's/@VERSION@/0.2.7/g' debian/clevo-cc-linux-dkms/usr/src/clevo-cc-0.2.7/dkms.conf
 
 override_dh_strip:
 	dh_strip --no-automatic-dbgsym

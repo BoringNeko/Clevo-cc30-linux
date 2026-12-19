@@ -145,6 +145,10 @@ dkms install -m clevo-cc -v %{version} >/dev/null 2>&1 || :
 /usr/src/clevo-cc-%{version}
 
 %changelog
+* Sat Dec 19 2026 BoringNeko <noreply@github.com> - 0.2.7-1
+- Fix deb/rpm UI runtime dependencies, tray Recommends, usr-merge paths, and DKMS KDIR/cleanup
+- Fix clevod.service /etc/clevo-cc namespace setup and add kernel.lockdown MOK diagnostics
+
 * Sun Dec 13 2026 BoringNeko <noreply@github.com> - 0.2.6-1
 - Add global hotkeys with KDE native OSD and new-model DSDT porting guide
 - Reorder tray submenu, add window-close selector, and show app version
